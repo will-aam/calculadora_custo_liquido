@@ -1,173 +1,297 @@
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from enum import Enum
 
 
-@dataclass
-class TaxScenario:
-    """
-    Representa um cenário fiscal simples para cálculo de custo líquido.
-    Todos os valores de alíquota devem ser informados em percentual,
-    por exemplo: 19 para 19%.
-    """
-    valor_compra: float          # valor total do item (unitário ou do lote)
-    aliq_icms: float             # alíquota de ICMS (%) para crédito (se houver)
-    aliq_pis: float              # alíquota de PIS (%) para crédito (se houver)
-    aliq_cofins: float           # alíquota de COFINS (%) para crédito (se houver)
-    tem_credito_icms: bool       # se essa compra gera crédito de ICMS
-    tem_credito_pis_cofins: bool # se essa compra gera crédito de PIS/COFINS
+CENTAVO = Decimal("0.01")
+ZERO = Decimal("0")
+UM = Decimal("1")
 
 
-@dataclass
-class ResultadoCusto:
-    valor_compra: float
-    credito_icms: float
-    credito_pis: float
-    credito_cofins: float
-    total_creditos: float
-    custo_liquido: float
+def arredondar(valor: Decimal) -> Decimal:
+    return valor.quantize(CENTAVO, rounding=ROUND_HALF_UP)
 
 
-def calcular_custo_liquido(cenario: TaxScenario) -> ResultadoCusto:
-    """
-    Calcula o custo líquido de um item a partir do cenário informado.
-    A regra aqui é propositalmente simples:
-    - crédito de ICMS = valor_compra * aliq_icms, se tem_credito_icms = True
-    - crédito de PIS/COFINS = valor_compra * aliq_pis/aliq_cofins,
-      se tem_credito_pis_cofins = True
-    - custo_líquido = valor_compra - (todos os créditos)
-    """
+def _validar_nao_negativo(nome: str, valor: Decimal) -> None:
+    if not isinstance(valor, Decimal) or not valor.is_finite() or valor < ZERO:
+        raise ValueError(f"{nome} deve ser um valor decimal finito não negativo.")
 
-    # Converte % para fator (19 -> 0.19)
-    fator_icms = cenario.aliq_icms / 100.0
-    fator_pis = cenario.aliq_pis / 100.0
-    fator_cofins = cenario.aliq_cofins / 100.0
 
-    credito_icms = cenario.valor_compra * fator_icms if cenario.tem_credito_icms else 0.0
-    credito_pis = (
-        cenario.valor_compra * fator_pis if cenario.tem_credito_pis_cofins else 0.0
+class RegimeFornecedor(Enum):
+    REGIME_REGULAR = "regime_regular"
+    SIMPLES_HIBRIDO = "simples_hibrido"
+    SIMPLES_DAS = "simples_das"
+    SEM_CREDITO = "sem_credito"
+
+
+class FaixaTributaria(Enum):
+    PADRAO = Decimal("1.00")
+    REDUZIDA_30 = Decimal("0.70")
+    REDUZIDA_60 = Decimal("0.40")
+    ALIQUOTA_ZERO = Decimal("0.00")
+
+
+class ModoMargem(Enum):
+    MARKUP = "markup"
+    MARGEM_SOBRE_VENDA = "margem_sobre_venda"
+
+
+@dataclass(frozen=True)
+class ParametrosIVA:
+    aliquota_cbs: Decimal = Decimal("0.088")
+    aliquota_ibs: Decimal = Decimal("0.177")
+
+    def __post_init__(self) -> None:
+        for nome, valor in (
+            ("Alíquota CBS", self.aliquota_cbs),
+            ("Alíquota IBS", self.aliquota_ibs),
+        ):
+            if (
+                not isinstance(valor, Decimal)
+                or not valor.is_finite()
+                or not ZERO <= valor <= UM
+            ):
+                raise ValueError(f"{nome} deve estar entre 0 e 1.")
+
+    @property
+    def aliquota_total(self) -> Decimal:
+        return self.aliquota_cbs + self.aliquota_ibs
+
+
+@dataclass(frozen=True)
+class EntradaPrecificacao:
+    valor_total_nota: Decimal
+    regime_fornecedor: RegimeFornecedor
+    faixa_tributaria: FaixaTributaria = FaixaTributaria.PADRAO
+    margem_lucro: Decimal = Decimal("0.30")
+    despesas_operacionais: Decimal = ZERO
+    aliquota_credito_simples: Decimal = ZERO
+    modo_margem: ModoMargem = ModoMargem.MARKUP
+    imposto_seletivo: Decimal = ZERO
+
+    def __post_init__(self) -> None:
+        for nome, valor in (
+            ("Valor total da nota", self.valor_total_nota),
+            ("Margem de lucro", self.margem_lucro),
+            ("Despesas operacionais", self.despesas_operacionais),
+            ("Alíquota de crédito do Simples", self.aliquota_credito_simples),
+            ("Imposto Seletivo", self.imposto_seletivo),
+        ):
+            _validar_nao_negativo(nome, valor)
+        if self.aliquota_credito_simples > UM:
+            raise ValueError("A alíquota de crédito do Simples deve estar entre 0 e 1.")
+        if (
+            self.modo_margem == ModoMargem.MARGEM_SOBRE_VENDA
+            and self.margem_lucro >= UM
+        ):
+            raise ValueError("A margem sobre venda deve ser menor que 1 (100%).")
+
+
+@dataclass(frozen=True)
+class ResultadoPrecificacao:
+    valor_total_nota: Decimal
+    credito_cbs: Decimal
+    credito_ibs: Decimal
+    total_creditos: Decimal
+    custo_liquido: Decimal
+    preco_venda_liquido: Decimal
+    debito_cbs: Decimal
+    debito_ibs: Decimal
+    total_debitos: Decimal
+    imposto_a_recolher: Decimal
+    preco_final_cliente: Decimal
+    lucro_liquido: Decimal
+    imposto_seletivo: Decimal
+
+
+def calcular_precificacao_iva(
+    entrada: EntradaPrecificacao,
+    fiscais: ParametrosIVA = ParametrosIVA(),
+) -> ResultadoPrecificacao:
+    fator = entrada.faixa_tributaria.value
+    aliq_cbs_efetiva = fiscais.aliquota_cbs * fator
+    aliq_ibs_efetiva = fiscais.aliquota_ibs * fator
+    aliq_total_efetiva = aliq_cbs_efetiva + aliq_ibs_efetiva
+
+    if entrada.regime_fornecedor in (
+        RegimeFornecedor.REGIME_REGULAR,
+        RegimeFornecedor.SIMPLES_HIBRIDO,
+    ):
+        base_compra = entrada.valor_total_nota / (UM + aliq_total_efetiva)
+        credito_cbs = base_compra * aliq_cbs_efetiva
+        credito_ibs = base_compra * aliq_ibs_efetiva
+    elif entrada.regime_fornecedor == RegimeFornecedor.SIMPLES_DAS:
+        total_credito_simples = (
+            entrada.valor_total_nota * entrada.aliquota_credito_simples
+        )
+        aliquota_padrao_total = fiscais.aliquota_total
+        if total_credito_simples and not aliquota_padrao_total:
+            raise ValueError(
+                "Não é possível dividir o crédito do Simples sem alíquotas de CBS/IBS."
+            )
+        if aliquota_padrao_total:
+            credito_cbs = arredondar(
+                total_credito_simples
+                * fiscais.aliquota_cbs
+                / aliquota_padrao_total
+            )
+            credito_ibs = arredondar(total_credito_simples) - credito_cbs
+        else:
+            credito_cbs = ZERO
+            credito_ibs = ZERO
+    else:
+        credito_cbs = ZERO
+        credito_ibs = ZERO
+
+    credito_cbs = arredondar(credito_cbs)
+    credito_ibs = arredondar(credito_ibs)
+    total_creditos = credito_cbs + credito_ibs
+    custo_liquido = arredondar(entrada.valor_total_nota - total_creditos)
+    base_custo = arredondar(
+        custo_liquido
+        + entrada.despesas_operacionais
+        + entrada.imposto_seletivo
     )
-    credito_cofins = (
-        cenario.valor_compra * fator_cofins if cenario.tem_credito_pis_cofins else 0.0
+
+    if entrada.modo_margem == ModoMargem.MARGEM_SOBRE_VENDA:
+        preco_venda_liquido = base_custo / (UM - entrada.margem_lucro)
+    else:
+        preco_venda_liquido = base_custo * (UM + entrada.margem_lucro)
+
+    debito_cbs = preco_venda_liquido * aliq_cbs_efetiva
+    debito_ibs = preco_venda_liquido * aliq_ibs_efetiva
+
+    debito_cbs = arredondar(debito_cbs)
+    debito_ibs = arredondar(debito_ibs)
+    total_debitos = debito_cbs + debito_ibs
+    preco_venda_liquido = arredondar(preco_venda_liquido)
+    preco_final_cliente = preco_venda_liquido + total_debitos
+    imposto_a_recolher = total_debitos - total_creditos
+    lucro_liquido = preco_venda_liquido - base_custo
+
+    return ResultadoPrecificacao(
+        valor_total_nota=arredondar(entrada.valor_total_nota),
+        credito_cbs=credito_cbs,
+        credito_ibs=credito_ibs,
+        total_creditos=total_creditos,
+        custo_liquido=custo_liquido,
+        preco_venda_liquido=preco_venda_liquido,
+        debito_cbs=debito_cbs,
+        debito_ibs=debito_ibs,
+        total_debitos=total_debitos,
+        imposto_a_recolher=imposto_a_recolher,
+        preco_final_cliente=preco_final_cliente,
+        lucro_liquido=lucro_liquido,
+        imposto_seletivo=arredondar(entrada.imposto_seletivo),
     )
 
-    total_creditos = credito_icms + credito_pis + credito_cofins
-    custo_liquido = cenario.valor_compra - total_creditos
 
-    return ResultadoCusto(
-        valor_compra=cenario.valor_compra,
-        credito_icms=round(credito_icms, 4),
-        credito_pis=round(credito_pis, 4),
-        credito_cofins=round(credito_cofins, 4),
-        total_creditos=round(total_creditos, 4),
-        custo_liquido=round(custo_liquido, 4),
-    )
+def parse_decimal_br(valor_str: str) -> Decimal:
+    try:
+        valor = Decimal(valor_str.strip().replace(",", "."))
+    except InvalidOperation as erro:
+        raise ValueError("Informe um número válido.") from erro
+    if not valor.is_finite():
+        raise ValueError("Informe um número decimal finito.")
+    return valor
 
 
-def calcular_preco_venda(custo_liquido: float, margem_percentual: float) -> float:
-    """
-    Calcula um preço de venda simples aplicando uma margem (%)
-    em cima do custo líquido.
-    Ex: custo 72,90 com margem 10% -> 72,90 * 1,10 = 80,19
-    """
-    fator_margem = 1 + (margem_percentual / 100.0)
-    return round(custo_liquido * fator_margem, 4)
+def _formatar_brl(valor: Decimal) -> str:
+    return f"{valor:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
-def parse_float_br(valor_str: str) -> float:
-    """
-    Converte string como '4,50' ou '4.50' para float 4.5
-    """
-    valor_str = valor_str.strip().replace(",", ".")
-    return float(valor_str)
-
-
-def perguntar_bool(pergunta: str) -> bool:
-    """
-    Pergunta algo do tipo 'Tem crédito de ICMS? (s/n)' e retorna True/False.
-    """
+def _ler_decimal(pergunta: str) -> Decimal:
     while True:
-        resp = input(pergunta + " (s/n): ").strip().lower()
-        if resp in ("s", "sim"):
-            return True
-        if resp in ("n", "nao", "não"):
-            return False
-        print("Resposta inválida, digite 's' ou 'n'.")
+        try:
+            return parse_decimal_br(input(pergunta))
+        except ValueError as erro:
+            print(f"Valor inválido: {erro}")
 
 
-def main():
+def _ler_opcao(pergunta: str, opcoes: dict[str, Enum]) -> Enum:
+    while True:
+        resposta = input(pergunta).strip()
+        if resposta in opcoes:
+            return opcoes[resposta]
+        print(f"Opção inválida. Escolha: {', '.join(opcoes)}.")
+
+
+def main() -> None:
     print("=" * 60)
-    print(" CALCULADORA DE CUSTO LÍQUIDO (ICMS + PIS/COFINS) ")
+    print(" CALCULADORA IVA (IBS + CBS) ")
     print("=" * 60)
-    print("Obs.: valores podem ser digitados com vírgula ou ponto.\n")
+    print("Alíquotas padrão: CBS 8,8% e IBS 17,7%.")
+    print("Valores informados aceitam vírgula ou ponto.\n")
 
-    # 1) Valor de compra (unitário ou do lote)
-    valor_compra_str = input("Informe o VALOR DE COMPRA do item (ex: 4,50): ")
-    valor_compra = parse_float_br(valor_compra_str)
+    valor_nota = _ler_decimal("Valor total da nota de compra: R$ ")
+    regimes = {
+        "1": RegimeFornecedor.REGIME_REGULAR,
+        "2": RegimeFornecedor.SIMPLES_HIBRIDO,
+        "3": RegimeFornecedor.SIMPLES_DAS,
+        "4": RegimeFornecedor.SEM_CREDITO,
+    }
+    print("Fornecedor: 1) Regime regular  2) Simples híbrido")
+    print("            3) Simples no DAS  4) Sem crédito")
+    regime = _ler_opcao("Selecione o regime do fornecedor: ", regimes)
 
-    # 2) ICMS
-    tem_credito_icms = perguntar_bool("Esta compra gera CRÉDITO de ICMS?")
-    aliq_icms = 0.0
-    if tem_credito_icms:
-        aliq_icms_str = input(
-            "Informe a alíquota de ICMS para crédito (ex: 19 para 19%): "
-        )
-        aliq_icms = parse_float_br(aliq_icms_str)
+    faixas = {
+        "1": FaixaTributaria.PADRAO,
+        "2": FaixaTributaria.REDUZIDA_30,
+        "3": FaixaTributaria.REDUZIDA_60,
+        "4": FaixaTributaria.ALIQUOTA_ZERO,
+    }
+    print("Faixa: 1) Padrão  2) Redução de 30%  3) Redução de 60%  4) Alíquota zero")
+    faixa = _ler_opcao("Selecione a faixa tributária: ", faixas)
 
-    # 3) PIS/COFINS
-    tem_credito_pis_cofins = perguntar_bool(
-        "Esta compra gera CRÉDITO de PIS/COFINS?"
+    aliquota_credito_simples = ZERO
+    if regime == RegimeFornecedor.SIMPLES_DAS:
+        percentual = _ler_decimal("Percentual de crédito informado na nota (%): ")
+        aliquota_credito_simples = percentual / Decimal("100")
+
+    margem = _ler_decimal("Margem desejada (%): ") / Decimal("100")
+    modo = _ler_opcao(
+        "Modo de margem: 1) Markup sobre custo  2) Margem sobre venda: ",
+        {
+            "1": ModoMargem.MARKUP,
+            "2": ModoMargem.MARGEM_SOBRE_VENDA,
+        },
     )
-    aliq_pis = 0.0
-    aliq_cofins = 0.0
-    if tem_credito_pis_cofins:
-        aliq_pis_str = input(
-            "Informe a alíquota de PIS para crédito (ex: 1,65 para 1,65%): "
-        )
-        aliq_cofins_str = input(
-            "Informe a alíquota de COFINS para crédito (ex: 7,6 para 7,6%): "
-        )
-        aliq_pis = parse_float_br(aliq_pis_str)
-        aliq_cofins = parse_float_br(aliq_cofins_str)
+    despesas = _ler_decimal("Despesas operacionais sem crédito (R$): ")
+    seletivo = _ler_decimal("Imposto Seletivo não creditável (R$): ")
 
-    # Monta cenário
-    cenario = TaxScenario(
-        valor_compra=valor_compra,
-        aliq_icms=aliq_icms,
-        aliq_pis=aliq_pis,
-        aliq_cofins=aliq_cofins,
-        tem_credito_icms=tem_credito_icms,
-        tem_credito_pis_cofins=tem_credito_pis_cofins,
-    )
-
-    # Calcula custo
-    resultado = calcular_custo_liquido(cenario)
+    try:
+        resultado = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=valor_nota,
+                regime_fornecedor=regime,
+                faixa_tributaria=faixa,
+                margem_lucro=margem,
+                despesas_operacionais=despesas,
+                aliquota_credito_simples=aliquota_credito_simples,
+                modo_margem=modo,
+                imposto_seletivo=seletivo,
+            )
+        )
+    except ValueError as erro:
+        print(f"\nNão foi possível calcular: {erro}")
+        return
 
     print("\n" + "-" * 60)
-    print(" RESULTADO DO CÁLCULO ")
+    print(" RESULTADO ")
     print("-" * 60)
-    print(f"Valor de compra........: R$ {resultado.valor_compra:,.4f}")
-    print(f"Crédito de ICMS........: R$ {resultado.credito_icms:,.4f}")
-    print(f"Crédito de PIS.........: R$ {resultado.credito_pis:,.4f}")
-    print(f"Crédito de COFINS......: R$ {resultado.credito_cofins:,.4f}")
-    print(f"Total de créditos......: R$ {resultado.total_creditos:,.4f}")
-    print(f"CUSTO LÍQUIDO..........: R$ {resultado.custo_liquido:,.4f}")
-
-    # 4) Opcional: sugerir preço de venda com base numa margem
-    quer_margem = perguntar_bool(
-        "\nDeseja calcular um PREÇO DE VENDA sugerido com base em uma margem (%)?"
-    )
-    if quer_margem:
-        margem_str = input(
-            "Informe a margem desejada em % (ex: 10 para 10% de lucro): "
-        )
-        margem = parse_float_br(margem_str)
-        preco_sugerido = calcular_preco_venda(resultado.custo_liquido, margem)
-        print("\n" + "-" * 60)
-        print(" PREÇO DE VENDA SUGERIDO ")
-        print("-" * 60)
-        print(f"Margem desejada........: {margem:.2f}%")
-        print(f"Preço de venda mínimo..: R$ {preco_sugerido:,.4f}")
-
-    print("\nFim do cálculo. 👋")
+    print(f"Nota de compra........: R$ {_formatar_brl(resultado.valor_total_nota)}")
+    print(f"Imposto Seletivo......: R$ {_formatar_brl(resultado.imposto_seletivo)}")
+    print(f"Crédito de CBS........: R$ {_formatar_brl(resultado.credito_cbs)}")
+    print(f"Crédito de IBS........: R$ {_formatar_brl(resultado.credito_ibs)}")
+    print(f"Total de créditos.....: R$ {_formatar_brl(resultado.total_creditos)}")
+    print(f"Custo líquido.........: R$ {_formatar_brl(resultado.custo_liquido)}")
+    print(f"Preço líquido de venda: R$ {_formatar_brl(resultado.preco_venda_liquido)}")
+    print(f"Débito de CBS.........: R$ {_formatar_brl(resultado.debito_cbs)}")
+    print(f"Débito de IBS.........: R$ {_formatar_brl(resultado.debito_ibs)}")
+    print(f"Total de débitos......: R$ {_formatar_brl(resultado.total_debitos)}")
+    print(f"Saldo débito-crédito..: R$ {_formatar_brl(resultado.imposto_a_recolher)}")
+    print(f"Preço final cliente...: R$ {_formatar_brl(resultado.preco_final_cliente)}")
+    print(f"Lucro líquido.........: R$ {_formatar_brl(resultado.lucro_liquido)}")
 
 
 if __name__ == "__main__":

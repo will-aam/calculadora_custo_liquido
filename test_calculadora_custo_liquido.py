@@ -1,0 +1,79 @@
+import unittest
+from decimal import Decimal
+
+from calculadora_custo_liquido import (
+    EntradaPrecificacao,
+    ModoMargem,
+    RegimeFornecedor,
+    calcular_precificacao_iva,
+)
+
+
+class CalcularPrecificacaoIvaTests(unittest.TestCase):
+    def test_exemplo_regime_regular(self) -> None:
+        resultado = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("126.50"),
+                regime_fornecedor=RegimeFornecedor.REGIME_REGULAR,
+            )
+        )
+
+        self.assertEqual(resultado.custo_liquido, Decimal("100.00"))
+        self.assertEqual(resultado.total_creditos, Decimal("26.50"))
+        self.assertEqual(resultado.preco_venda_liquido, Decimal("130.00"))
+        self.assertEqual(resultado.total_debitos, Decimal("34.45"))
+        self.assertEqual(resultado.imposto_a_recolher, Decimal("7.95"))
+        self.assertEqual(resultado.preco_final_cliente, Decimal("164.45"))
+        self.assertEqual(resultado.lucro_liquido, Decimal("30.00"))
+
+    def test_credito_simples_arredondado_e_descontado_do_custo(self) -> None:
+        resultado = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("126.50"),
+                regime_fornecedor=RegimeFornecedor.SIMPLES_DAS,
+                aliquota_credito_simples=Decimal("0.03"),
+            )
+        )
+
+        self.assertEqual(resultado.total_creditos, Decimal("3.80"))
+        self.assertEqual(resultado.custo_liquido, Decimal("122.70"))
+
+    def test_margem_sobre_venda(self) -> None:
+        resultado = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("100.00"),
+                regime_fornecedor=RegimeFornecedor.SEM_CREDITO,
+                margem_lucro=Decimal("0.30"),
+                modo_margem=ModoMargem.MARGEM_SOBRE_VENDA,
+            )
+        )
+
+        self.assertEqual(resultado.preco_venda_liquido, Decimal("142.86"))
+        self.assertEqual(resultado.lucro_liquido, Decimal("42.86"))
+
+    def test_imposto_seletivo_entra_no_custo_sem_gerar_credito(self) -> None:
+        resultado = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("100.00"),
+                regime_fornecedor=RegimeFornecedor.SEM_CREDITO,
+                imposto_seletivo=Decimal("5.00"),
+            )
+        )
+
+        self.assertEqual(resultado.total_creditos, Decimal("0.00"))
+        self.assertEqual(resultado.custo_liquido, Decimal("100.00"))
+        self.assertEqual(resultado.preco_venda_liquido, Decimal("136.50"))
+        self.assertEqual(resultado.imposto_seletivo, Decimal("5.00"))
+
+    def test_rejeita_margem_de_venda_de_cem_porcento(self) -> None:
+        with self.assertRaises(ValueError):
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("100.00"),
+                regime_fornecedor=RegimeFornecedor.SEM_CREDITO,
+                margem_lucro=Decimal("1"),
+                modo_margem=ModoMargem.MARGEM_SOBRE_VENDA,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
