@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from calculadora_custo_liquido import (
     EntradaPrecificacao,
+    FaixaTributaria,
     ModoMargem,
     ParametrosIVA,
     RegimeFornecedor,
@@ -52,6 +53,31 @@ class CalcularPrecificacaoIvaTests(unittest.TestCase):
 
         self.assertEqual(resultado.preco_venda_liquido, Decimal("142.86"))
         self.assertEqual(resultado.lucro_liquido, Decimal("42.86"))
+
+    def test_exemplo_markup_e_margem_real_com_produto_de_aliquota_zero(self) -> None:
+        markup = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("4.55"),
+                regime_fornecedor=RegimeFornecedor.SEM_CREDITO,
+                faixa_tributaria=FaixaTributaria.ALIQUOTA_ZERO,
+                margem_lucro=Decimal("0.40"),
+                modo_margem=ModoMargem.MARKUP,
+            )
+        )
+        margem_real = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("4.55"),
+                regime_fornecedor=RegimeFornecedor.SEM_CREDITO,
+                faixa_tributaria=FaixaTributaria.ALIQUOTA_ZERO,
+                margem_lucro=Decimal("0.40"),
+                modo_margem=ModoMargem.MARGEM_SOBRE_VENDA,
+            )
+        )
+
+        self.assertEqual(markup.preco_final_cliente, Decimal("6.37"))
+        self.assertEqual(markup.lucro_liquido, Decimal("1.82"))
+        self.assertEqual(margem_real.preco_final_cliente, Decimal("7.58"))
+        self.assertEqual(margem_real.lucro_liquido, Decimal("3.03"))
 
     def test_imposto_seletivo_entra_no_custo_sem_gerar_credito(self) -> None:
         resultado = calcular_precificacao_iva(

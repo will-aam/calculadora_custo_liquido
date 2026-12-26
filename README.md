@@ -69,17 +69,34 @@ Com crédito de 3% informado por um fornecedor do Simples/DAS, uma nota de
 R$ 126,50 gera R$ 3,80 de crédito após arredondamento; o custo líquido passa a
 R$ 122,70.
 
+## Interface web
+
+A tela principal separa a entrada do produto, o percentual desejado de lucro e
+os gastos extras. É possível informar o custo manualmente ou enviar um XML e
+selecionar o item. A calculadora atualiza o preço sugerido automaticamente.
+
+O percentual pode representar markup sobre o custo ou margem real sobre o
+preço líquido de venda. Por exemplo, com custo de R$ 4,55 e alíquota zero, 40%
+de markup resulta em R$ 6,37; margem real de 40% resulta em R$ 7,58. Os ajustes
+fiscais ficam recolhidos por padrão. O custo manual representa o valor
+desembolsado na compra; inclua IBS/CBS se tiverem sido cobrados à parte.
+
+O resultado destaca preço na prateleira, lucro e imposto líquido, seguido de
+uma explicação do custo, dos créditos, do lucro e do imposto da venda. O
+detalhamento fiscal e a conferência dos valores do XML ficam em seções
+separadas.
+
 ## Importar XML de NF-e
 
-Na interface web, use **Importar XML de NF-e** e escolha um item da nota. O
-parser extrai identificação do fornecedor, quantidade, valores do produto,
-frete, desconto, ICMS, ICMS desonerado (`vICMSDeson`), ICMS-ST, IPI, PIS,
-COFINS, IBS, CBS, Imposto Seletivo e o total da nota (`vNFTot` da Reforma,
+Na interface web, use **Enviar XML da nota fiscal de compra** e escolha um item
+da nota. O parser extrai identificação do fornecedor, quantidade, valores do
+produto, frete, desconto, ICMS, ICMS desonerado (`vICMSDeson`), ICMS-ST, IPI,
+PIS, COFINS, IBS, CBS, Imposto Seletivo e o total da nota (`vNFTot` da Reforma,
 quando presente, ou `vNF` de `ICMSTot`).
 
 Os campos de IBS/CBS destacados podem ser enviados à calculadora como créditos
 informados; com XML importado, o seletor de regime do fornecedor fica
-desabilitado porque os créditos seguem as opções de IBS/CBS da importação.
+desabilitado porque os créditos seguem as opções da importação.
 Confirme a elegibilidade fiscal antes de deduzi-los. `pCredSN` é extraído como
 crédito legado de ICMS e não é confundido com crédito de IBS/CBS. ICMS, PIS e
 COFINS são extraídos para conferência, mas não são abatidos pela engine atual
@@ -88,12 +105,13 @@ adaptador.
 
 O custo unitário divide os valores do item por `qCom` (exibido com 4 casas
 decimais na tela para evitar perda de precisão em embalagens fracionadas). Se a
-NF-e estiver em caixas/pacotes e a venda for por unidade, informe o número de
-unidades de venda por unidade da NF-e. A opção de IBS/CBS no desembolso deve
-ser desmarcada apenas quando os valores no XML forem informativos e não
-compuserem o custo real; nesse caso, também não são abatidos como créditos. Se
-o imposto compõe o desembolso, mas não for creditável, mantenha essa opção
-ligada e desmarque **Deduzir IBS/CBS destacados como créditos da entrada**.
+NF-e estiver em caixas/pacotes e a venda for por unidade, informe quantas
+unidades de venda saem de cada unidade faturada. Nos **Ajustes fiscais
+avançados**, a opção **IBS/CBS destacados já fazem parte do valor pago ao
+fornecedor** deve ficar desmarcada quando os valores forem apenas informativos;
+nesse caso, eles também não são abatidos como créditos. Se o imposto compõe o
+desembolso, mas não for creditável, mantenha essa opção ligada e desmarque
+**Abater IBS/CBS da compra como crédito**.
 
 A importação compara o total da nota (`vNFTot` ou `vNF`) com a soma dos valores
 dos itens (considerando cenários com `vIS` informativo e `vICMSDeson`) para
