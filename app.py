@@ -9,6 +9,7 @@ from calculadora_custo_liquido import (
     ModoMargem,
     ParametrosIVA,
     RegimeFornecedor,
+    arredondar,
     calcular_precificacao_com_preco_final,
     calcular_precificacao_iva,
 )
@@ -55,21 +56,40 @@ def formatar_decimal_compacto(valor: Decimal) -> str:
     return formatar_decimal(valor, 4).rstrip("0").rstrip(",")
 
 
+def formatar_brl_unitario(valor: Decimal) -> str:
+    texto = formatar_decimal(valor, 4)
+    inteiro, decimais = texto.split(",", 1)
+    decimais = decimais.rstrip("0")
+    if len(decimais) < 2:
+        decimais = decimais.ljust(2, "0")
+    return f"{inteiro},{decimais}"
+
+
 def formatar_pct(valor: Decimal) -> str:
     return f"{formatar_decimal(valor * Decimal('100'), 2)}%"
 
 
 def parse_preco_brl(valor: str) -> Decimal:
-    texto = valor.strip().replace("R$", "").replace(" ", "")
+    texto = "".join(valor.strip().upper().replace("R$", "").split())
     if "," in texto:
         texto = texto.replace(".", "").replace(",", ".")
+    if not texto or "E" in texto:
+        raise ValueError("Digite um preço válido, por exemplo 8,90.")
     try:
         preco = Decimal(texto)
     except InvalidOperation as erro:
         raise ValueError("Digite um preço válido, por exemplo 8,90.") from erro
-    if not preco.is_finite() or preco < ZERO:
+    if (
+        not preco.is_finite()
+        or preco < ZERO
+        or abs(preco.adjusted()) > 12
+        or len(preco.as_tuple().digits) > 28
+    ):
         raise ValueError("O preço deve ser um valor finito não negativo.")
-    return preco
+    try:
+        return arredondar(preco)
+    except InvalidOperation as erro:
+        raise ValueError("Digite um preço válido com no máximo duas casas decimais.") from erro
 
 
 def main() -> None:
@@ -144,12 +164,20 @@ def main() -> None:
             )
         )
 
-        st.info(
+        resumo_xml = (
             f"**Na nota:** {formatar_decimal_compacto(item_xml.quantidade)} "
             f"{item_xml.unidade} × R$ "
-            f"{formatar_decimal_compacto(item_xml.valor_unitario)} "
+            f"{formatar_brl_unitario(item_xml.valor_unitario)} "
             f"= R$ {formatar_brl(item_xml.valor_produtos)}."
         )
+        if faixa_inferida is not None:
+            faixa_detectada = next(
+                label
+                for label, faixa in FAIXA_OPCOES.items()
+                if faixa == faixa_inferida
+            )
+            resumo_xml += f"\n\n**Tributação identificada:** {faixa_detectada}."
+        st.info(resumo_xml)
         if faixa_inferida is None:
             if not item_xml.reforma.cst_ibscbs.strip():
                 st.warning(
@@ -486,11 +514,14 @@ def main() -> None:
     chave_valor_edicao = f"valor_edicao_{preco_widget_key}"
     chave_preco_manual = f"preco_manual_{preco_widget_key}"
     preco_salvo = st.session_state.get(chave_preco_manual)
-    preco_digitado = (
-        Decimal(str(preco_salvo))
-        if preco_salvo is not None
-        else resultado_sugerido.preco_final_cliente
-    )
+    if preco_salvo is not None:
+        try:
+            preco_digitado = parse_preco_brl(str(preco_salvo))
+        except ValueError:
+            preco_digitado = resultado_sugerido.preco_final_cliente
+            st.session_state[chave_preco_manual] = None
+    else:
+        preco_digitado = resultado_sugerido.preco_final_cliente
     editando_preco = st.session_state.get(chave_edicao, False)
 
     if editando_preco:

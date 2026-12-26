@@ -166,7 +166,18 @@ class NFeParserTests(unittest.TestCase):
 
         self.assertEqual(item.legado.v_icms_deson, Decimal("5.00"))
         self.assertEqual(item.legado.ind_deduz_deson, "1")
+        self.assertEqual(item.valor_compra_sem_iva, Decimal("102.00"))
         self.assertIs(inferir_iva_somado_no_total(nota), False)
+
+    def test_icms_desonerado_so_reduz_custo_com_indicador_de_deducao(self) -> None:
+        xml = XML_NFE.replace(
+            b"<vICMS>18.00</vICMS>",
+            b"<vICMS>18.00</vICMS><vICMSDeson>5.00</vICMSDeson>"
+            b"<indDeduzDeson>0</indDeduzDeson>",
+        )
+        item = carregar_nfe_xml(xml).itens[0]
+
+        self.assertEqual(item.valor_compra_sem_iva, Decimal("107.00"))
 
     def test_is_informativo_nao_e_tratado_como_desembolso(self) -> None:
         xml = XML_NFE.replace(
@@ -191,6 +202,9 @@ class NFeParserTests(unittest.TestCase):
 
     def test_infere_faixa_por_reducao_de_aliquota(self) -> None:
         xml_reducao_60 = XML_NFE.replace(
+            b"<CST>000</CST>",
+            b"<CST>200</CST>",
+        ).replace(
             b"<gIBSUF><vIBSUF>1.77</vIBSUF></gIBSUF>",
             b"<gIBSUF><gRed><pRedAliq>60.00</pRedAliq></gRed>"
             b"<vIBSUF>1.77</vIBSUF></gIBSUF>",
@@ -219,6 +233,17 @@ class NFeParserTests(unittest.TestCase):
             inferir_faixa_tributaria(item_reducao_total),
             FaixaTributaria.ALIQUOTA_ZERO,
         )
+
+    def test_nao_infere_aliquota_padrao_para_csts_especiais(self) -> None:
+        for cst in ("510", "550", "620"):
+            with self.subTest(cst=cst):
+                xml = XML_NFE.replace(
+                    b"<CST>000</CST>",
+                    f"<CST>{cst}</CST>".encode(),
+                )
+                item = carregar_nfe_xml(xml).itens[0]
+
+                self.assertIsNone(inferir_faixa_tributaria(item))
 
     def test_nao_assume_aliquota_padrao_quando_xml_nao_tem_cst_ibscbs(self) -> None:
         xml_sem_cst = XML_NFE.replace(b"<CST>000</CST>", b"")

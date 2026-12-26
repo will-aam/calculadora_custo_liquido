@@ -104,7 +104,8 @@ Se o XML não trouxer `CST IBS/CBS`, a tela pede que a tributação de venda sej
 escolhida antes de calcular, em vez de assumir silenciosamente a alíquota
 padrão. Em notas antigas, o preço de compra já reflete tributos como o ICMS;
 confirme a faixa adequada ao produto (por exemplo, Cesta Básica para leite)
-com seu contador.
+com seu contador. A inferência automática de faixa é limitada aos CSTs 000/200
+com reduções suportadas e aos CSTs 400/410; outros CSTs exigem escolha manual.
 
 Os campos de IBS/CBS destacados podem ser enviados à calculadora como créditos
 informados; com XML importado, o seletor de regime do fornecedor fica
@@ -113,12 +114,14 @@ Confirme a elegibilidade fiscal antes de deduzi-los. `pCredSN` é extraído como
 crédito legado de ICMS e não é confundido com crédito de IBS/CBS. ICMS, PIS e
 COFINS são extraídos para conferência, mas não são abatidos pela engine atual
 de IBS/CBS. ICMS-ST, FCP-ST e IPI são incorporados ao custo sem crédito pelo
-adaptador.
+adaptador. O ICMS desonerado (`vICMSDeson`) só reduz o custo quando
+`indDeduzDeson` indica dedução efetiva (`1`).
 
-O custo unitário divide os valores do item por `qCom` (exibido com 4 casas
-decimais na tela para evitar perda de precisão em embalagens fracionadas). Se a
-NF-e estiver em caixas/pacotes e a venda for por unidade, informe quantas
-unidades de venda saem de cada unidade faturada. Nos **Ajustes fiscais
+O custo unitário divide os valores do item por `qCom`; quantidade e preço
+unitário são exibidos sem zeros desnecessários, mantendo até 4 casas decimais
+quando houver frações. Se a NF-e estiver em caixas/pacotes e a venda for por
+unidade, informe quantas unidades de venda saem de cada unidade faturada. Nos
+**Ajustes fiscais
 avançados**, a opção **IBS/CBS destacados já fazem parte do valor pago ao
 fornecedor** deve ficar desmarcada quando os valores forem apenas informativos;
 nesse caso, eles também não são abatidos como créditos. Se o imposto compõe o

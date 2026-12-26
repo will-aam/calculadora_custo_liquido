@@ -86,9 +86,15 @@ class ItemNFe:
 
     @property
     def valor_compra_sem_iva(self) -> Decimal:
+        desoneracao_deduzida = (
+            self.legado.v_icms_deson
+            if self.legado.ind_deduz_deson == "1"
+            else ZERO
+        )
         return (
             self.valor_produtos
             - self.valor_desconto
+            - desoneracao_deduzida
             + self.valor_frete
             + self.valor_seguro
             + self.valor_outros
@@ -375,15 +381,9 @@ def inferir_iva_somado_no_total(nota: NotaFiscalCompra) -> bool | None:
         return None
 
     total_is = sum((item.reforma.v_is for item in nota.itens), start=ZERO)
-    total_icms_deson = sum(
-        (item.legado.v_icms_deson for item in nota.itens),
-        start=ZERO,
-    )
     bases_sem_iva = {
         total_itens_sem_iva,
         total_itens_sem_iva - total_is,
-        total_itens_sem_iva - total_icms_deson,
-        total_itens_sem_iva - total_is - total_icms_deson,
     }
 
     total_nf = nota.valor_total_referencia
@@ -406,12 +406,15 @@ def inferir_iva_somado_no_total(nota: NotaFiscalCompra) -> bool | None:
 
 
 def inferir_faixa_tributaria(item: ItemNFe) -> FaixaTributaria | None:
-    """Mapeia reduções iguais de IBS/CBS para faixas que a calculadora suporta."""
-    if not item.reforma.cst_ibscbs.strip():
+    """Mapeia CSTs e reduções iguais de IBS/CBS para as faixas suportadas."""
+    cst = item.reforma.cst_ibscbs.strip()
+    if not cst:
         return None
 
-    if item.reforma.cst_ibscbs in ("400", "410"):
+    if cst in ("400", "410"):
         return FaixaTributaria.ALIQUOTA_ZERO
+    if cst not in ("000", "200"):
+        return None
 
     if (
         item.reforma.p_red_aliq_ibs_uf is not None
