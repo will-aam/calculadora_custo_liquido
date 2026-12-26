@@ -2,8 +2,8 @@
 
 Calculadora em Python para estimar créditos na compra, custo líquido, débitos na
 venda e preço final durante a transição para IBS e CBS. A regra de cálculo está
-centralizada em `calculadora_custo_liquido.py` e é usada tanto pelo terminal
-quanto pela interface Streamlit.
+centralizada em `calculadora_custo_liquido.py`; `nfe_parser.py` importa os dados
+da NF-e e pode fornecer os valores destacados diretamente à calculadora.
 
 > As alíquotas padrão são parâmetros de referência editáveis, não uma apuração
 > fiscal. Confirme alíquotas, reduções, créditos e regras aplicáveis à operação
@@ -28,8 +28,11 @@ alterados na interface web ou por `ParametrosIVA`.
 
 ## Premissas do modelo
 
-- Para regime regular e Simples híbrido, o valor da nota informado contém IBS e
-  CBS por fora; o cálculo reverte a base dividindo pelo fator `1 + alíquota`.
+- Sem créditos destacados, para regime regular e Simples híbrido o valor da
+  nota informado contém IBS e CBS por fora; o cálculo reverte a base dividindo
+  pelo fator `1 + alíquota`.
+- Quando a entrada contém valores informados de CBS e IBS, esses créditos
+  destacados são usados diretamente em vez de estimados pela alíquota.
 - No Simples/DAS, o percentual de crédito informado é aplicado ao valor total
   da nota e dividido entre CBS e IBS na proporção das alíquotas padrão.
 - O Imposto Seletivo é informado separadamente do total da nota, entra no custo
@@ -41,8 +44,8 @@ alterados na interface web ou por `ParametrosIVA`.
 
 Este projeto não calcula o sistema antigo, regimes especiais, retenções,
 devoluções, split payment, efeitos de transição ou a apuração fiscal completa.
-Também não lê XML de NF-e; valores destacados no XML poderão ser integrados
-futuramente como créditos informados diretamente.
+O parser extrai tributos do XML, mas não valida assinatura/autorização da NF-e
+nem substitui a conferência fiscal.
 
 ## Exemplo
 
@@ -62,6 +65,53 @@ referência de 26,5%, markup de 30% e sem despesas:
 Com crédito de 3% informado por um fornecedor do Simples/DAS, uma nota de
 R$ 126,50 gera R$ 3,80 de crédito após arredondamento; o custo líquido passa a
 R$ 122,70.
+
+## Importar XML de NF-e
+
+Na interface web, use **Importar XML de NF-e** e escolha um item da nota. O
+parser extrai identificação do fornecedor, quantidade, valores do produto,
+frete, desconto, ICMS, ICMS-ST, IPI, PIS, COFINS, IBS, CBS e Imposto Seletivo.
+Os campos de IBS/CBS destacados podem ser enviados à calculadora como créditos
+informados; confirme a elegibilidade fiscal antes de deduzi-los. `pCredSN` é
+extraído como crédito legado de ICMS e não é confundido com crédito de IBS/CBS.
+ICMS, PIS e COFINS são extraídos para conferência, mas não são abatidos pela
+engine atual de IBS/CBS. ICMS-ST, FCP-ST e IPI são incorporados ao custo sem
+crédito pelo adaptador.
+
+O custo unitário divide os valores do item por `qCom`. Se a NF-e estiver em
+caixas/pacotes e a venda for por unidade, informe o número de unidades de venda
+por unidade da NF-e. A opção de IBS/CBS no desembolso deve ser desmarcada apenas
+quando os valores no XML forem informativos e não compuserem o custo real; nesse
+caso, também não são abatidos como créditos. Se o imposto compõe o desembolso,
+mas não for creditável, mantenha essa opção ligada e desmarque **Deduzir
+IBS/CBS destacados como créditos da entrada**.
+
+A importação compara `vNF` com a soma dos valores dos itens para sugerir se
+IBS/CBS já compõem o desembolso. Também sugere as faixas suportadas quando as
+reduções de IBS e CBS são iguais a 0%, 30%, 60% ou 100%. Essas sugestões são
+editáveis e devem ser confirmadas para a operação de venda.
+
+O módulo pode ser usado sem Streamlit:
+
+```python
+from decimal import Decimal
+from nfe_parser import carregar_nfe_xml, converter_item_para_precificacao
+from calculadora_custo_liquido import calcular_precificacao_iva
+
+nota = carregar_nfe_xml("nota_compra.xml")
+item = nota.itens[0]
+entrada = converter_item_para_precificacao(
+    nota,
+    item,
+    fator_conversao=Decimal("12"),  # uma caixa contém 12 unidades de venda
+)
+resultado = calcular_precificacao_iva(entrada)
+print(resultado.custo_liquido, resultado.preco_final_cliente)
+```
+
+O leitor aceita caminho, texto XML ou bytes, limita arquivos a 10 MiB e rejeita
+declarações DTD/ENTITY. O upload não deve ser tratado como prova de autorização
+fiscal; confira o documento e os valores antes de usar a precificação.
 
 ## Como executar
 

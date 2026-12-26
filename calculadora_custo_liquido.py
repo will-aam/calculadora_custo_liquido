@@ -68,6 +68,8 @@ class EntradaPrecificacao:
     aliquota_credito_simples: Decimal = ZERO
     modo_margem: ModoMargem = ModoMargem.MARKUP
     imposto_seletivo: Decimal = ZERO
+    credito_cbs_informado: Decimal | None = None
+    credito_ibs_informado: Decimal | None = None
 
     def __post_init__(self) -> None:
         for nome, valor in (
@@ -78,6 +80,18 @@ class EntradaPrecificacao:
             ("Imposto Seletivo", self.imposto_seletivo),
         ):
             _validar_nao_negativo(nome, valor)
+        creditos_informados = (
+            self.credito_cbs_informado,
+            self.credito_ibs_informado,
+        )
+        if (creditos_informados[0] is None) != (creditos_informados[1] is None):
+            raise ValueError("Informe os créditos de CBS e IBS juntos.")
+        for nome, valor in (
+            ("Crédito CBS informado", self.credito_cbs_informado),
+            ("Crédito IBS informado", self.credito_ibs_informado),
+        ):
+            if valor is not None:
+                _validar_nao_negativo(nome, valor)
         if self.aliquota_credito_simples > UM:
             raise ValueError("A alíquota de crédito do Simples deve estar entre 0 e 1.")
         if (
@@ -113,7 +127,13 @@ def calcular_precificacao_iva(
     aliq_ibs_efetiva = fiscais.aliquota_ibs * fator
     aliq_total_efetiva = aliq_cbs_efetiva + aliq_ibs_efetiva
 
-    if entrada.regime_fornecedor in (
+    if (
+        entrada.credito_cbs_informado is not None
+        and entrada.credito_ibs_informado is not None
+    ):
+        credito_cbs = entrada.credito_cbs_informado
+        credito_ibs = entrada.credito_ibs_informado
+    elif entrada.regime_fornecedor in (
         RegimeFornecedor.REGIME_REGULAR,
         RegimeFornecedor.SIMPLES_HIBRIDO,
     ):
