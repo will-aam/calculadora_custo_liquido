@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 from enum import Enum
 
 
@@ -70,6 +70,7 @@ class EntradaPrecificacao:
     imposto_seletivo: Decimal = ZERO
     credito_cbs_informado: Decimal | None = None
     credito_ibs_informado: Decimal | None = None
+    preco_final_cliente_desejado: Decimal | None = None
 
     def __post_init__(self) -> None:
         for nome, valor in (
@@ -89,6 +90,7 @@ class EntradaPrecificacao:
         for nome, valor in (
             ("Crédito CBS informado", self.credito_cbs_informado),
             ("Crédito IBS informado", self.credito_ibs_informado),
+            ("Preço final desejado", self.preco_final_cliente_desejado),
         ):
             if valor is not None:
                 _validar_nao_negativo(nome, valor)
@@ -177,19 +179,37 @@ def calcular_precificacao_iva(
         + entrada.imposto_seletivo
     )
 
-    if entrada.modo_margem == ModoMargem.MARGEM_SOBRE_VENDA:
-        preco_venda_liquido = arredondar(
-            base_custo / (UM - entrada.margem_lucro)
-        )
+    if entrada.preco_final_cliente_desejado is not None:
+        preco_final_cliente = arredondar(entrada.preco_final_cliente_desejado)
+        if aliq_total_efetiva:
+            preco_venda_liquido = arredondar(
+                preco_final_cliente / (UM + aliq_total_efetiva)
+            )
+            total_debitos = preco_final_cliente - preco_venda_liquido
+            debito_cbs = arredondar(
+                total_debitos * aliq_cbs_efetiva / aliq_total_efetiva
+            )
+            debito_ibs = total_debitos - debito_cbs
+        else:
+            preco_venda_liquido = preco_final_cliente
+            debito_cbs = ZERO
+            debito_ibs = ZERO
+            total_debitos = ZERO
     else:
-        preco_venda_liquido = arredondar(
-            base_custo * (UM + entrada.margem_lucro)
-        )
+        if entrada.modo_margem == ModoMargem.MARGEM_SOBRE_VENDA:
+            preco_venda_liquido = arredondar(
+                base_custo / (UM - entrada.margem_lucro)
+            )
+        else:
+            preco_venda_liquido = arredondar(
+                base_custo * (UM + entrada.margem_lucro)
+            )
 
-    debito_cbs = arredondar(preco_venda_liquido * aliq_cbs_efetiva)
-    debito_ibs = arredondar(preco_venda_liquido * aliq_ibs_efetiva)
-    total_debitos = debito_cbs + debito_ibs
-    preco_final_cliente = preco_venda_liquido + total_debitos
+        debito_cbs = arredondar(preco_venda_liquido * aliq_cbs_efetiva)
+        debito_ibs = arredondar(preco_venda_liquido * aliq_ibs_efetiva)
+        total_debitos = debito_cbs + debito_ibs
+        preco_final_cliente = preco_venda_liquido + total_debitos
+
     imposto_a_recolher = total_debitos - total_creditos
     lucro_liquido = preco_venda_liquido - base_custo
 
@@ -208,6 +228,26 @@ def calcular_precificacao_iva(
         lucro_liquido=lucro_liquido,
         imposto_seletivo=arredondar(entrada.imposto_seletivo),
     )
+
+
+def arredondar_preco_terminacao(
+    preco: Decimal,
+    terminacao: Decimal = Decimal("0.99"),
+) -> Decimal:
+    _validar_nao_negativo("Preço", preco)
+    if (
+        not isinstance(terminacao, Decimal)
+        or not terminacao.is_finite()
+        or not ZERO <= terminacao < UM
+    ):
+        raise ValueError("A terminação deve estar entre 0 e 1, sem incluir 1.")
+
+    preco_centavos = arredondar(preco)
+    parte_inteira = preco_centavos.quantize(UM, rounding=ROUND_DOWN)
+    arredondado = parte_inteira + terminacao
+    if arredondado < preco_centavos:
+        arredondado += UM
+    return arredondar(arredondado)
 
 
 def parse_decimal_br(valor_str: str) -> Decimal:
