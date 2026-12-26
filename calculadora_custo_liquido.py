@@ -210,6 +210,52 @@ def calcular_precificacao_iva(
     )
 
 
+def calcular_precificacao_com_preco_final(
+    entrada: EntradaPrecificacao,
+    preco_final_cliente: Decimal,
+    fiscais: ParametrosIVA = ParametrosIVA(),
+) -> ResultadoPrecificacao:
+    """Recalcula o resultado para um preço final definido manualmente."""
+    _validar_nao_negativo("Preço final", preco_final_cliente)
+    resultado_base = calcular_precificacao_iva(entrada, fiscais)
+    preco_final = arredondar(preco_final_cliente)
+
+    fator = entrada.faixa_tributaria.value
+    aliq_cbs = fiscais.aliquota_cbs * fator
+    aliq_ibs = fiscais.aliquota_ibs * fator
+    aliq_total = aliq_cbs + aliq_ibs
+    preco_venda_liquido = arredondar(preco_final / (UM + aliq_total))
+    total_debitos = preco_final - preco_venda_liquido
+
+    if aliq_total:
+        debito_cbs = arredondar(total_debitos * aliq_cbs / aliq_total)
+        debito_ibs = total_debitos - debito_cbs
+    else:
+        debito_cbs = ZERO
+        debito_ibs = ZERO
+
+    base_custo = arredondar(
+        resultado_base.custo_liquido
+        + entrada.despesas_operacionais
+        + entrada.imposto_seletivo
+    )
+    return ResultadoPrecificacao(
+        valor_total_nota=resultado_base.valor_total_nota,
+        credito_cbs=resultado_base.credito_cbs,
+        credito_ibs=resultado_base.credito_ibs,
+        total_creditos=resultado_base.total_creditos,
+        custo_liquido=resultado_base.custo_liquido,
+        preco_venda_liquido=preco_venda_liquido,
+        debito_cbs=debito_cbs,
+        debito_ibs=debito_ibs,
+        total_debitos=total_debitos,
+        imposto_a_recolher=total_debitos - resultado_base.total_creditos,
+        preco_final_cliente=preco_final,
+        lucro_liquido=preco_venda_liquido - base_custo,
+        imposto_seletivo=resultado_base.imposto_seletivo,
+    )
+
+
 def parse_decimal_br(valor_str: str) -> Decimal:
     try:
         valor = Decimal(valor_str.strip().replace(",", "."))

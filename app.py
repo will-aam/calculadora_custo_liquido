@@ -1,4 +1,5 @@
 from decimal import Decimal
+from hashlib import sha256
 
 import streamlit as st
 
@@ -8,6 +9,7 @@ from calculadora_custo_liquido import (
     ModoMargem,
     ParametrosIVA,
     RegimeFornecedor,
+    calcular_precificacao_com_preco_final,
     calcular_precificacao_iva,
 )
 from nfe_parser import (
@@ -36,10 +38,8 @@ REGIME_OPCOES = {
 }
 
 MODO_OPCOES = {
-    "Ficar com esse percentual do preço de venda como lucro (margem real)": (
-        ModoMargem.MARGEM_SOBRE_VENDA
-    ),
-    "Acrescentar esse percentual sobre o custo (markup)": ModoMargem.MARKUP,
+    "Margem real (% sobre a venda)": ModoMargem.MARGEM_SOBRE_VENDA,
+    "Markup (% sobre o custo)": ModoMargem.MARKUP,
 }
 
 
@@ -49,6 +49,10 @@ def formatar_decimal(valor: Decimal, casas: int = 2) -> str:
 
 def formatar_brl(valor: Decimal) -> str:
     return formatar_decimal(valor, 2)
+
+
+def formatar_decimal_compacto(valor: Decimal) -> str:
+    return formatar_decimal(valor, 4).rstrip("0").rstrip(",")
 
 
 def formatar_pct(valor: Decimal) -> str:
@@ -68,6 +72,7 @@ def main() -> None:
     item_xml = None
     entrada_xml = None
     faixa_inferida: FaixaTributaria | None = None
+    faixa_selecionada: FaixaTributaria | None = None
     iva_inferido: bool | None = None
     iva_somado_no_total = False
     usar_creditos_xml = True
@@ -105,6 +110,7 @@ def main() -> None:
             f"{uploaded_xml.name}_{nota_xml.chave_acesso}_{item_xml.numero_item}"
         )
         faixa_inferida = inferir_faixa_tributaria(item_xml)
+        faixa_selecionada = faixa_inferida
 
         fator_conversao = Decimal(
             str(
@@ -126,15 +132,32 @@ def main() -> None:
         )
 
         st.info(
-            f"**Na nota:** {formatar_decimal(item_xml.quantidade, 4)} "
-            f"{item_xml.unidade} × R$ {formatar_decimal(item_xml.valor_unitario, 4)} "
+            f"**Na nota:** {formatar_decimal_compacto(item_xml.quantidade)} "
+            f"{item_xml.unidade} × R$ "
+            f"{formatar_decimal_compacto(item_xml.valor_unitario)} "
             f"= R$ {formatar_brl(item_xml.valor_produtos)}."
         )
         if faixa_inferida is None:
-            st.warning(
-                "Não foi possível identificar automaticamente a redução de imposto "
-                "deste item. Confira os ajustes avançados."
+            if not item_xml.reforma.cst_ibscbs.strip():
+                st.warning(
+                    "Esta nota não traz IBS/CBS (padrão antigo). Escolha a tributação "
+                    "do produto na venda — por exemplo, Cesta Básica para leite. "
+                    "O custo da nota já inclui o ICMS do sistema antigo."
+                )
+            else:
+                st.warning(
+                    "Não foi possível identificar a tributação de venda deste item. "
+                    "Escolha uma opção para evitar assumir uma alíquota incorreta."
+                )
+            faixa_label = st.selectbox(
+                "Tributação do produto na venda",
+                ["Selecione a tributação..."] + list(FAIXA_OPCOES),
+                key=f"faixa_xml_manual_{item_key}",
             )
+            if faixa_label == "Selecione a tributação...":
+                st.info("Selecione a tributação para continuar com a precificação.")
+                return
+            faixa_selecionada = FAIXA_OPCOES[faixa_label]
     else:
         valor_manual = Decimal(
             str(
@@ -203,7 +226,6 @@ def main() -> None:
     )
     aliquota_simples_pct = 0.0
     imposto_seletivo = ZERO
-    faixa_selecionada = FaixaTributaria.PADRAO
     regime_selecionado = RegimeFornecedor.REGIME_REGULAR
     valor_compra_final = valor_manual
 
@@ -274,22 +296,25 @@ def main() -> None:
                 f"{int(iva_somado_no_total)}"
             )
 
-            faixa_labels = list(FAIXA_OPCOES)
-            faixa_padrao = faixa_inferida or FaixaTributaria.PADRAO
-            faixa_label = st.selectbox(
-                "Tributação do produto na venda",
-                faixa_labels,
-                index=next(
-                    (
-                        index
-                        for index, label in enumerate(faixa_labels)
-                        if FAIXA_OPCOES[label] == faixa_padrao
+            if faixa_inferida is not None:
+                faixa_labels = list(FAIXA_OPCOES)
+                faixa_label = st.selectbox(
+                    "Tributação do produto na venda",
+                    faixa_labels,
+                    index=next(
+                        (
+                            index
+                            for index, label in enumerate(faixa_labels)
+                            if FAIXA_OPCOES[label] == faixa_inferida
+                        ),
+                        0,
                     ),
-                    0,
-                ),
-                key=f"faixa_{widget_suffix}",
-            )
-            faixa_selecionada = FAIXA_OPCOES[faixa_label]
+                    key=f"faixa_{widget_suffix}",
+                )
+                faixa_selecionada = FAIXA_OPCOES[faixa_label]
+            if faixa_selecionada is None:
+                st.error("Selecione a tributação do produto para continuar.")
+                return
 
             try:
                 entrada_xml = converter_item_para_precificacao(
@@ -414,6 +439,63 @@ def main() -> None:
         st.error(f"Não foi possível calcular: {erro}")
         return
 
+    resultado_sugerido = resultado
+    assinatura_preco = "|".join(
+        str(valor)
+        for valor in (
+            widget_suffix,
+            fator_conversao,
+            valor_compra_final,
+            regime_selecionado.value,
+            faixa_selecionada.value,
+            entrada.margem_lucro,
+            entrada.modo_margem.value,
+            entrada.despesas_operacionais,
+            entrada.aliquota_credito_simples,
+            entrada.imposto_seletivo,
+            entrada.credito_cbs_informado,
+            entrada.credito_ibs_informado,
+            parametros.aliquota_cbs,
+            parametros.aliquota_ibs,
+        )
+    )
+    preco_widget_key = (
+        f"preco_prateleira_{sha256(assinatura_preco.encode()).hexdigest()[:16]}"
+    )
+    st.divider()
+    st.subheader("Preço sugerido para venda")
+    col_preco, col_lucro, col_imposto = st.columns(3)
+    preco_digitado = Decimal(
+        str(
+            col_preco.number_input(
+                "Preço na prateleira (R$)",
+                min_value=0.0,
+                value=float(resultado_sugerido.preco_final_cliente),
+                step=0.01,
+                format="%.2f",
+                key=preco_widget_key,
+                help=(
+                    "Começa com o preço sugerido. Edite para recalcular o lucro "
+                    "e o imposto com o valor que deseja praticar."
+                ),
+            )
+        )
+    )
+    preco_alterado_manualmente = (
+        preco_digitado != resultado_sugerido.preco_final_cliente
+    )
+    if preco_alterado_manualmente:
+        try:
+            resultado = calcular_precificacao_com_preco_final(
+                entrada,
+                preco_digitado,
+                parametros,
+            )
+        except ValueError as erro:
+            st.error(f"Não foi possível recalcular o preço: {erro}")
+            return
+        col_preco.caption("Preço manual; lucro e imposto recalculados.")
+
     aliquota_efetiva = parametros.aliquota_total * faixa_selecionada.value
     margem_real_obtida = (
         resultado.lucro_liquido / resultado.preco_venda_liquido
@@ -421,13 +503,6 @@ def main() -> None:
         else ZERO
     )
 
-    st.divider()
-    st.subheader("Preço sugerido para venda")
-    col_preco, col_lucro, col_imposto = st.columns(3)
-    col_preco.metric(
-        "Preço na prateleira",
-        f"R$ {formatar_brl(resultado.preco_final_cliente)}",
-    )
     col_lucro.metric(
         "Lucro no seu bolso",
         f"R$ {formatar_brl(resultado.lucro_liquido)}",
@@ -454,12 +529,17 @@ def main() -> None:
         resultado.custo_liquido + despesas + resultado.imposto_seletivo
     )
     extras = despesas + resultado.imposto_seletivo
+    detalhes_custo = f"compra de R$ {formatar_brl(resultado.valor_total_nota)}"
+    if resultado.total_creditos > ZERO:
+        detalhes_custo += (
+            f" - R$ {formatar_brl(resultado.total_creditos)} de créditos"
+        )
+    if extras > ZERO:
+        detalhes_custo += f" + R$ {formatar_brl(extras)} de gastos extras e IS"
     st.markdown(
         f"**Como chegamos a R$ {formatar_brl(resultado.preco_final_cliente)}:**\n"
         f"- **Custo real da unidade:** R$ {formatar_brl(custo_total_unidade)} "
-        f"(compra de R$ {formatar_brl(resultado.valor_total_nota)} "
-        f"- R$ {formatar_brl(resultado.total_creditos)} de créditos "
-        f"+ R$ {formatar_brl(extras)} de gastos extras e Imposto Seletivo)\n"
+        f"({detalhes_custo})\n"
         f"- **Seu lucro:** R$ {formatar_brl(resultado.lucro_liquido)} "
         f"({formatar_pct(margem_real_obtida)} sobre o preço sem imposto)\n"
         f"- **Imposto da venda:** R$ {formatar_brl(resultado.total_debitos)} "
@@ -469,6 +549,12 @@ def main() -> None:
     )
 
     with st.expander("Detalhamento dos impostos e créditos"):
+        if preco_alterado_manualmente:
+            st.caption(
+                "Com preço manual, os débitos de CBS/IBS são rateados para fechar "
+                "o preço final informado; use os valores como estimativa, não como "
+                "apuração fiscal."
+            )
         col_creditos, col_debitos = st.columns(2)
         col_creditos.metric(
             "Crédito CBS na compra", f"R$ {formatar_brl(resultado.credito_cbs)}"

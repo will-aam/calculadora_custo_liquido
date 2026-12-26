@@ -8,6 +8,7 @@ from calculadora_custo_liquido import (
     ParametrosIVA,
     RegimeFornecedor,
     arredondar,
+    calcular_precificacao_com_preco_final,
     calcular_precificacao_iva,
 )
 
@@ -78,6 +79,27 @@ class CalcularPrecificacaoIvaTests(unittest.TestCase):
         self.assertEqual(markup.lucro_liquido, Decimal("1.82"))
         self.assertEqual(margem_real.preco_final_cliente, Decimal("7.58"))
         self.assertEqual(margem_real.lucro_liquido, Decimal("3.03"))
+
+    def test_preco_final_manual_atualiza_lucro_e_impostos(self) -> None:
+        entrada = EntradaPrecificacao(
+            valor_total_nota=Decimal("126.50"),
+            regime_fornecedor=RegimeFornecedor.REGIME_REGULAR,
+        )
+
+        resultado = calcular_precificacao_com_preco_final(
+            entrada,
+            Decimal("150.00"),
+        )
+
+        self.assertEqual(resultado.preco_final_cliente, Decimal("150.00"))
+        self.assertEqual(resultado.preco_venda_liquido, Decimal("118.58"))
+        self.assertEqual(resultado.lucro_liquido, Decimal("18.58"))
+        self.assertEqual(resultado.total_debitos, Decimal("31.42"))
+        self.assertEqual(
+            resultado.debito_cbs + resultado.debito_ibs,
+            resultado.total_debitos,
+        )
+        self.assertEqual(resultado.imposto_a_recolher, Decimal("4.92"))
 
     def test_imposto_seletivo_entra_no_custo_sem_gerar_credito(self) -> None:
         resultado = calcular_precificacao_iva(

@@ -84,7 +84,9 @@ desembolsado na compra; inclua IBS/CBS se tiverem sido cobrados à parte.
 O resultado destaca preço na prateleira, lucro e imposto líquido, seguido de
 uma explicação do custo, dos créditos, do lucro e do imposto da venda. O
 detalhamento fiscal e a conferência dos valores do XML ficam em seções
-separadas.
+separadas. O preço sugerido pode ser editado diretamente; ao alterá-lo, lucro
+e imposto são recalculados. Nesse modo, os débitos de CBS/IBS são rateados para
+fechar o preço digitado e servem apenas como estimativa de precificação.
 
 ## Importar XML de NF-e
 
@@ -93,6 +95,12 @@ da nota. O parser extrai identificação do fornecedor, quantidade, valores do
 produto, frete, desconto, ICMS, ICMS desonerado (`vICMSDeson`), ICMS-ST, IPI,
 PIS, COFINS, IBS, CBS, Imposto Seletivo e o total da nota (`vNFTot` da Reforma,
 quando presente, ou `vNF` de `ICMSTot`).
+
+Se o XML não trouxer `CST IBS/CBS`, a tela pede que a tributação de venda seja
+escolhida antes de calcular, em vez de assumir silenciosamente a alíquota
+padrão. Em notas antigas, o preço de compra já reflete tributos como o ICMS;
+confirme a faixa adequada ao produto (por exemplo, Cesta Básica para leite)
+com seu contador.
 
 Os campos de IBS/CBS destacados podem ser enviados à calculadora como créditos
 informados; com XML importado, o seletor de regime do fornecedor fica
