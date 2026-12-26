@@ -1,7 +1,12 @@
 import unittest
 from decimal import Decimal
+from unittest.mock import patch
 
-from calculadora_custo_liquido import FaixaTributaria, calcular_precificacao_iva
+from calculadora_custo_liquido import (
+    EntradaPrecificacao,
+    FaixaTributaria,
+    calcular_precificacao_iva,
+)
 from nfe_parser import (
     carregar_nfe_xml,
     converter_item_para_precificacao,
@@ -193,6 +198,12 @@ class NFeParserTests(unittest.TestCase):
         nota = carregar_nfe_xml(xml_reducoes_diferentes)
         with self.assertRaisesRegex(ValueError, "faixa_tributaria"):
             converter_item_para_precificacao(nota, nota.itens[0])
+
+    def test_informa_quando_calculadora_publicada_esta_desatualizada(self) -> None:
+        nota = carregar_nfe_xml(XML_NFE)
+        with patch.object(EntradaPrecificacao, "__dataclass_fields__", {}):
+            with self.assertRaisesRegex(ValueError, "Versões incompatíveis"):
+                converter_item_para_precificacao(nota, nota.itens[0])
 
     def test_rejeita_xml_com_declaracao_de_entidade(self) -> None:
         xml = b'<!DOCTYPE x [<!ENTITY e "boom">]><NFe>&e;</NFe>'

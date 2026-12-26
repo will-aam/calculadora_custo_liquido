@@ -387,6 +387,14 @@ def converter_item_para_precificacao(
     faixa_tributaria: FaixaTributaria | None = None,
 ) -> EntradaPrecificacao:
     """Converte valores destacados no item em uma entrada unitária da calculadora."""
+    campos_calculadora = getattr(EntradaPrecificacao, "__dataclass_fields__", {})
+    campos_credito = {"credito_cbs_informado", "credito_ibs_informado"}
+    if not campos_credito.issubset(campos_calculadora):
+        raise ValueError(
+            "Versões incompatíveis dos módulos: atualize calculadora_custo_liquido.py "
+            "junto com nfe_parser.py e publique novamente o app."
+        )
+
     iva_incluido = iva_somado_no_total
     if iva_incluido is None:
         inferido = inferir_iva_somado_no_total(nota)
