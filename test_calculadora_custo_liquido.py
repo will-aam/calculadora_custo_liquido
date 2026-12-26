@@ -7,7 +7,6 @@ from calculadora_custo_liquido import (
     ModoMargem,
     ParametrosIVA,
     RegimeFornecedor,
-    arredondar_preco_terminacao,
     arredondar,
     calcular_precificacao_iva,
 )
@@ -79,37 +78,6 @@ class CalcularPrecificacaoIvaTests(unittest.TestCase):
         self.assertEqual(markup.lucro_liquido, Decimal("1.82"))
         self.assertEqual(margem_real.preco_final_cliente, Decimal("7.58"))
         self.assertEqual(margem_real.lucro_liquido, Decimal("3.03"))
-
-    def test_preco_final_informado_recalcula_impostos_e_lucro(self) -> None:
-        resultado = calcular_precificacao_iva(
-            EntradaPrecificacao(
-                valor_total_nota=Decimal("100.00"),
-                regime_fornecedor=RegimeFornecedor.SEM_CREDITO,
-                preco_final_cliente_desejado=Decimal("8.99"),
-            )
-        )
-
-        self.assertEqual(resultado.preco_final_cliente, Decimal("8.99"))
-        self.assertEqual(resultado.preco_venda_liquido, Decimal("7.11"))
-        self.assertEqual(resultado.total_debitos, Decimal("1.88"))
-        self.assertEqual(
-            resultado.debito_cbs + resultado.debito_ibs,
-            resultado.total_debitos,
-        )
-
-    def test_arredonda_preco_para_terminacao_99(self) -> None:
-        self.assertEqual(
-            arredondar_preco_terminacao(Decimal("8.69")),
-            Decimal("8.99"),
-        )
-        self.assertEqual(
-            arredondar_preco_terminacao(Decimal("8.99")),
-            Decimal("8.99"),
-        )
-        self.assertEqual(
-            arredondar_preco_terminacao(Decimal("9.00")),
-            Decimal("9.99"),
-        )
 
     def test_imposto_seletivo_entra_no_custo_sem_gerar_credito(self) -> None:
         resultado = calcular_precificacao_iva(

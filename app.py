@@ -1,4 +1,3 @@
-from dataclasses import replace
 from decimal import Decimal
 
 import streamlit as st
@@ -9,7 +8,6 @@ from calculadora_custo_liquido import (
     ModoMargem,
     ParametrosIVA,
     RegimeFornecedor,
-    arredondar_preco_terminacao,
     calcular_precificacao_iva,
 )
 from nfe_parser import (
@@ -44,11 +42,6 @@ MODO_OPCOES = {
     "Acrescentar esse percentual sobre o custo (markup)": ModoMargem.MARKUP,
 }
 
-ARREDONDAMENTO_OPCOES = {
-    "Sem arredondamento": None,
-    "Terminar em ,99 (para cima)": Decimal("0.99"),
-}
-
 
 def formatar_decimal(valor: Decimal, casas: int = 2) -> str:
     return f"{valor:,.{casas}f}".replace(",", "_").replace(".", ",").replace("_", ".")
@@ -60,15 +53,6 @@ def formatar_brl(valor: Decimal) -> str:
 
 def formatar_pct(valor: Decimal) -> str:
     return f"{formatar_decimal(valor * Decimal('100'), 2)}%"
-
-
-def aplicar_arredondamento_preco(
-    preco: Decimal,
-    terminacao: Decimal | None,
-) -> Decimal:
-    if terminacao is None:
-        return preco
-    return arredondar_preco_terminacao(preco, terminacao)
 
 
 def main() -> None:
@@ -431,77 +415,21 @@ def main() -> None:
         return
 
     aliquota_efetiva = parametros.aliquota_total * faixa_selecionada.value
-    st.divider()
-    st.subheader("Preço sugerido para venda")
-    col_preco, col_lucro, col_imposto = st.columns([1.5, 1, 1])
-
-    arredondamento_key = f"arredondamento_preco_{widget_suffix}"
-    preco_key = f"preco_final_cliente_{widget_suffix}"
-    arredondamento_anterior_key = f"arredondamento_anterior_{widget_suffix}"
-    arredondamento_label = col_preco.selectbox(
-        "Arredondamento",
-        list(ARREDONDAMENTO_OPCOES),
-        key=arredondamento_key,
-    )
-    terminacao = ARREDONDAMENTO_OPCOES[arredondamento_label]
-    if preco_key not in st.session_state:
-        st.session_state[preco_key] = float(
-            aplicar_arredondamento_preco(resultado.preco_final_cliente, terminacao)
-        )
-    elif st.session_state.get(arredondamento_anterior_key) != arredondamento_label:
-        preco_atual = Decimal(str(st.session_state[preco_key]))
-        st.session_state[preco_key] = float(
-            aplicar_arredondamento_preco(preco_atual, terminacao)
-        )
-    st.session_state[arredondamento_anterior_key] = arredondamento_label
-
-    col_preco.metric(
-        "Sugestão da calculadora",
-        f"R$ {formatar_brl(resultado.preco_final_cliente)}",
-    )
-    if col_preco.button("Usar sugestão", key=f"usar_sugestao_{widget_suffix}"):
-        st.session_state[preco_key] = float(
-            aplicar_arredondamento_preco(resultado.preco_final_cliente, terminacao)
-        )
-    preco_final_informado = Decimal(
-        str(
-            col_preco.number_input(
-                "Preço para a prateleira (R$)",
-                min_value=0.0,
-                step=0.01,
-                format="%.2f",
-                key=preco_key,
-                help=(
-                    "Edite o preço ou escolha um arredondamento. "
-                    "Lucro e impostos serão recalculados."
-                ),
-            )
-        )
-    )
-    if preco_final_informado != resultado.preco_final_cliente:
-        try:
-            resultado = calcular_precificacao_iva(
-                replace(
-                    entrada,
-                    preco_final_cliente_desejado=preco_final_informado,
-                ),
-                parametros,
-            )
-        except ValueError as erro:
-            st.error(f"Não foi possível aplicar o preço informado: {erro}")
-            return
-
     margem_real_obtida = (
         resultado.lucro_liquido / resultado.preco_venda_liquido
         if resultado.preco_venda_liquido > ZERO
         else ZERO
     )
+
+    st.divider()
+    st.subheader("Preço sugerido para venda")
+    col_preco, col_lucro, col_imposto = st.columns(3)
+    col_preco.metric(
+        "Preço na prateleira",
+        f"R$ {formatar_brl(resultado.preco_final_cliente)}",
+    )
     col_lucro.metric(
-        (
-            "Lucro no seu bolso"
-            if resultado.lucro_liquido >= ZERO
-            else "Prejuízo estimado"
-        ),
+        "Lucro no seu bolso",
         f"R$ {formatar_brl(resultado.lucro_liquido)}",
         help=(
             f"Equivale a {formatar_pct(margem_real_obtida)} "

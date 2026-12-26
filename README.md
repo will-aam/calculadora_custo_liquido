@@ -85,10 +85,6 @@ O resultado destaca preço na prateleira, lucro e imposto líquido, seguido de
 uma explicação do custo, dos créditos, do lucro e do imposto da venda. O
 detalhamento fiscal e a conferência dos valores do XML ficam em seções
 separadas.
-O preço sugerido pode ser editado diretamente, ou arredondado para terminar em
-`,99` (por exemplo, de R$ 8,69 para R$ 8,99). Ao alterar o preço, lucro e
-impostos são recalculados; **Usar sugestão** restaura o preço calculado pela
-margem informada.
 
 ## Importar XML de NF-e
 
