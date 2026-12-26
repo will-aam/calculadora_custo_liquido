@@ -407,6 +407,9 @@ def inferir_iva_somado_no_total(nota: NotaFiscalCompra) -> bool | None:
 
 def inferir_faixa_tributaria(item: ItemNFe) -> FaixaTributaria | None:
     """Mapeia reduções iguais de IBS/CBS para faixas que a calculadora suporta."""
+    if not item.reforma.cst_ibscbs.strip():
+        return None
+
     if item.reforma.cst_ibscbs in ("400", "410"):
         return FaixaTributaria.ALIQUOTA_ZERO
 

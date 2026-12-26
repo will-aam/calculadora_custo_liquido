@@ -84,9 +84,12 @@ desembolsado na compra; inclua IBS/CBS se tiverem sido cobrados à parte.
 O resultado destaca preço na prateleira, lucro e imposto líquido, seguido de
 uma explicação do custo, dos créditos, do lucro e do imposto da venda. O
 detalhamento fiscal e a conferência dos valores do XML ficam em seções
-separadas. O preço sugerido pode ser editado diretamente; ao alterá-lo, lucro
-e imposto são recalculados. Nesse modo, os débitos de CBS/IBS são rateados para
-fechar o preço digitado e servem apenas como estimativa de precificação.
+separadas. O preço sugerido aparece como indicador; **Editar preço** abre um
+campo de texto no mesmo local, sem controles de mais/menos. Ao aplicar o novo
+valor, a tela mostra o preço sugerido, o acréscimo ou redução manual e o preço
+final, além de recalcular lucro e imposto. Nesse modo, os débitos de CBS/IBS
+são rateados para fechar o preço digitado e servem apenas como estimativa de
+precificação.
 
 ## Importar XML de NF-e
 

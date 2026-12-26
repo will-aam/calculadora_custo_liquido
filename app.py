@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 
 import streamlit as st
@@ -57,6 +57,19 @@ def formatar_decimal_compacto(valor: Decimal) -> str:
 
 def formatar_pct(valor: Decimal) -> str:
     return f"{formatar_decimal(valor * Decimal('100'), 2)}%"
+
+
+def parse_preco_brl(valor: str) -> Decimal:
+    texto = valor.strip().replace("R$", "").replace(" ", "")
+    if "," in texto:
+        texto = texto.replace(".", "").replace(",", ".")
+    try:
+        preco = Decimal(texto)
+    except InvalidOperation as erro:
+        raise ValueError("Digite um preço válido, por exemplo 8,90.") from erro
+    if not preco.is_finite() or preco < ZERO:
+        raise ValueError("O preço deve ser um valor finito não negativo.")
+    return preco
 
 
 def main() -> None:
@@ -463,24 +476,52 @@ def main() -> None:
         f"preco_prateleira_{sha256(assinatura_preco.encode()).hexdigest()[:16]}"
     )
     st.divider()
-    st.subheader("Preço sugerido para venda")
+    st.subheader("Preço para venda")
     col_preco, col_lucro, col_imposto = st.columns(3)
-    preco_digitado = Decimal(
-        str(
-            col_preco.number_input(
-                "Preço na prateleira (R$)",
-                min_value=0.0,
-                value=float(resultado_sugerido.preco_final_cliente),
-                step=0.01,
-                format="%.2f",
-                key=preco_widget_key,
-                help=(
-                    "Começa com o preço sugerido. Edite para recalcular o lucro "
-                    "e o imposto com o valor que deseja praticar."
-                ),
-            )
-        )
+    chave_edicao = f"editando_{preco_widget_key}"
+    chave_valor_edicao = f"valor_edicao_{preco_widget_key}"
+    chave_preco_manual = f"preco_manual_{preco_widget_key}"
+    preco_salvo = st.session_state.get(chave_preco_manual)
+    preco_digitado = (
+        Decimal(str(preco_salvo))
+        if preco_salvo is not None
+        else resultado_sugerido.preco_final_cliente
     )
+    editando_preco = st.session_state.get(chave_edicao, False)
+
+    if editando_preco:
+        if chave_valor_edicao not in st.session_state:
+            st.session_state[chave_valor_edicao] = formatar_brl(preco_digitado)
+        col_preco.text_input(
+            "Preço na prateleira (R$)",
+            key=chave_valor_edicao,
+            help="Digite o novo preço e aplique para recalcular lucro e imposto.",
+        )
+        col_salvar, col_cancelar = col_preco.columns(2)
+        if col_salvar.button("Aplicar", key=f"aplicar_{preco_widget_key}"):
+            try:
+                preco_digitado = parse_preco_brl(
+                    st.session_state[chave_valor_edicao]
+                )
+            except ValueError as erro:
+                col_preco.error(str(erro))
+            else:
+                st.session_state[chave_preco_manual] = str(preco_digitado)
+                st.session_state[chave_edicao] = False
+                st.rerun()
+        if col_cancelar.button("Cancelar", key=f"cancelar_{preco_widget_key}"):
+            st.session_state[chave_edicao] = False
+            st.rerun()
+    else:
+        col_preco.metric(
+            "Preço na prateleira",
+            f"R$ {formatar_brl(preco_digitado)}",
+        )
+        if col_preco.button("Editar preço", key=f"editar_{preco_widget_key}"):
+            st.session_state[chave_edicao] = True
+            st.session_state[chave_valor_edicao] = formatar_brl(preco_digitado)
+            st.rerun()
+
     preco_alterado_manualmente = (
         preco_digitado != resultado_sugerido.preco_final_cliente
     )
@@ -536,8 +577,28 @@ def main() -> None:
         )
     if extras > ZERO:
         detalhes_custo += f" + R$ {formatar_brl(extras)} de gastos extras e IS"
+    st.markdown("### Como chegamos a esse valor")
+    diferenca_manual = (
+        resultado.preco_final_cliente - resultado_sugerido.preco_final_cliente
+    )
+    if preco_alterado_manualmente and diferenca_manual > ZERO:
+        st.markdown(
+            f"Preço sugerido R$ {formatar_brl(resultado_sugerido.preco_final_cliente)} "
+            f"+ acréscimo manual R$ {formatar_brl(diferenca_manual)} = "
+            f"**R$ {formatar_brl(resultado.preco_final_cliente)}**"
+        )
+    elif preco_alterado_manualmente and diferenca_manual < ZERO:
+        st.markdown(
+            f"Preço sugerido R$ {formatar_brl(resultado_sugerido.preco_final_cliente)} "
+            f"- redução manual R$ {formatar_brl(abs(diferenca_manual))} = "
+            f"**R$ {formatar_brl(resultado.preco_final_cliente)}**"
+        )
+    else:
+        st.markdown(
+            f"Preço sugerido: **R$ {formatar_brl(resultado_sugerido.preco_final_cliente)}** "
+            "(sem ajuste manual)."
+        )
     st.markdown(
-        f"**Como chegamos a R$ {formatar_brl(resultado.preco_final_cliente)}:**\n"
         f"- **Custo real da unidade:** R$ {formatar_brl(custo_total_unidade)} "
         f"({detalhes_custo})\n"
         f"- **Seu lucro:** R$ {formatar_brl(resultado.lucro_liquido)} "

@@ -220,6 +220,13 @@ class NFeParserTests(unittest.TestCase):
             FaixaTributaria.ALIQUOTA_ZERO,
         )
 
+    def test_nao_assume_aliquota_padrao_quando_xml_nao_tem_cst_ibscbs(self) -> None:
+        xml_sem_cst = XML_NFE.replace(b"<CST>000</CST>", b"")
+        item = carregar_nfe_xml(xml_sem_cst).itens[0]
+
+        self.assertEqual(item.reforma.cst_ibscbs, "")
+        self.assertIsNone(inferir_faixa_tributaria(item))
+
     def test_exige_faixa_explicita_para_reducoes_diferentes(self) -> None:
         xml_reducoes_diferentes = XML_NFE.replace(
             b"<gIBSUF><vIBSUF>1.77</vIBSUF></gIBSUF>",
