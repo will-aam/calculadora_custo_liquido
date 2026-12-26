@@ -73,6 +73,17 @@ def main() -> None:
             }
             item_label = st.selectbox("Item da NF-e", list(opcoes_itens))
             item_xml = opcoes_itens[item_label]
+            quantidade_xml = (
+                f"{item_xml.quantidade:,.4f}"
+                .replace(",", "_")
+                .replace(".", ",")
+                .replace("_", ".")
+            )
+            st.caption(
+                f"XML: {quantidade_xml} {item_xml.unidade} × "
+                f"R$ {formatar_brl(item_xml.valor_unitario)} = "
+                f"R$ {formatar_brl(item_xml.valor_produtos)}"
+            )
             faixa_inferida = inferir_faixa_tributaria(item_xml)
             if faixa_inferida is None:
                 st.warning(
@@ -112,18 +123,21 @@ def main() -> None:
                     f"{nota_xml.chave_acesso}_{item_xml.numero_item}"
                 ),
             )
+            creditos_xml_key = (
+                f"creditos_xml_{uploaded_xml.name}_"
+                f"{nota_xml.chave_acesso}_{item_xml.numero_item}"
+            )
+            if not iva_somado_no_total:
+                st.session_state[creditos_xml_key] = False
             usar_creditos_xml = st.checkbox(
                 "Deduzir IBS/CBS destacados como créditos da entrada",
-                value=True,
+                value=iva_somado_no_total,
                 disabled=not iva_somado_no_total,
                 help=(
                     "Confirme a elegibilidade fiscal dos créditos destacados "
                     "antes de deduzi-los."
                 ),
-                key=(
-                    f"creditos_xml_{uploaded_xml.name}_"
-                    f"{nota_xml.chave_acesso}_{item_xml.numero_item}"
-                ),
+                key=creditos_xml_key,
             )
             st.warning(
                 "Valores de IBS/CBS destacados no XML não garantem, por si só, "
@@ -190,7 +204,7 @@ def main() -> None:
         )
         valor_nota = st.number_input(
             (
-                "Valor unitário da compra antes dos créditos (R$)"
+                "Valor unitário da compra antes dos créditos (IS informado abaixo) (R$)"
                 if entrada_xml is not None
                 else "Valor total da nota de compra (R$)"
             ),
@@ -229,19 +243,20 @@ def main() -> None:
             ),
             key=f"regime_{widget_suffix}",
         )
-        aliquota_simples_pct = st.number_input(
-            "Crédito do Simples informado na nota (%)",
-            min_value=0.0,
-            max_value=100.0,
-            value=3.0,
-            step=0.1,
-            help="Aplicado sobre o valor total da nota quando o fornecedor está no DAS.",
-            disabled=(
-                entrada_xml is not None
-                or regime_opcoes[regime_label] != RegimeFornecedor.SIMPLES_DAS
-            ),
-            key=f"credito_simples_{widget_suffix}",
-        )
+        aliquota_simples_pct = 0.0
+        if (
+            entrada_xml is None
+            and regime_opcoes[regime_label] == RegimeFornecedor.SIMPLES_DAS
+        ):
+            aliquota_simples_pct = st.number_input(
+                "Crédito do Simples informado na nota (%)",
+                min_value=0.0,
+                max_value=100.0,
+                value=3.0,
+                step=0.1,
+                help="Aplicado sobre o valor total da nota quando o fornecedor está no DAS.",
+                key=f"credito_simples_{widget_suffix}",
+            )
 
         faixa_default = faixa_inferida or FaixaTributaria.PADRAO
         faixa_labels = list(faixa_opcoes)
@@ -286,7 +301,12 @@ def main() -> None:
             ),
             step=0.01,
             format="%.2f",
-            help="Informe à parte; esse valor entra no custo e não gera crédito.",
+            help=(
+                "O XML já separa o IS deste valor e o preenche aqui. "
+                "Ele entra no custo uma única vez e não gera crédito."
+                if entrada_xml is not None
+                else "Informe à parte; esse valor entra no custo e não gera crédito."
+            ),
             key=f"imposto_seletivo_{widget_suffix}",
         )
         submitted = st.form_submit_button(
