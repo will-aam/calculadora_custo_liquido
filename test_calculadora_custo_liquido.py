@@ -4,7 +4,9 @@ from decimal import Decimal
 from calculadora_custo_liquido import (
     EntradaPrecificacao,
     ModoMargem,
+    ParametrosIVA,
     RegimeFornecedor,
+    arredondar,
     calcular_precificacao_iva,
 )
 
@@ -73,6 +75,50 @@ class CalcularPrecificacaoIvaTests(unittest.TestCase):
                 margem_lucro=Decimal("1"),
                 modo_margem=ModoMargem.MARGEM_SOBRE_VENDA,
             )
+
+    def test_rejeita_creditos_maiores_que_valor_da_compra(self) -> None:
+        with self.assertRaisesRegex(ValueError, "exceder"):
+            calcular_precificacao_iva(
+                EntradaPrecificacao(
+                    valor_total_nota=Decimal("10.00"),
+                    regime_fornecedor=RegimeFornecedor.REGIME_REGULAR,
+                    credito_cbs_informado=Decimal("6.00"),
+                    credito_ibs_informado=Decimal("5.00"),
+                )
+            )
+
+    def test_simples_das_rejeita_credito_sem_aliquotas_padrao(self) -> None:
+        with self.assertRaisesRegex(ValueError, "sem alíquotas"):
+            calcular_precificacao_iva(
+                EntradaPrecificacao(
+                    valor_total_nota=Decimal("100.00"),
+                    regime_fornecedor=RegimeFornecedor.SIMPLES_DAS,
+                    aliquota_credito_simples=Decimal("0.03"),
+                ),
+                ParametrosIVA(
+                    aliquota_cbs=Decimal("0"),
+                    aliquota_ibs=Decimal("0"),
+                ),
+            )
+
+    def test_debitos_consistentes_com_preco_liquido_arredondado(self) -> None:
+        resultado = calcular_precificacao_iva(
+            EntradaPrecificacao(
+                valor_total_nota=Decimal("100.00"),
+                regime_fornecedor=RegimeFornecedor.SEM_CREDITO,
+                margem_lucro=Decimal("0.30"),
+                modo_margem=ModoMargem.MARGEM_SOBRE_VENDA,
+            )
+        )
+
+        self.assertEqual(
+            resultado.debito_cbs,
+            arredondar(resultado.preco_venda_liquido * Decimal("0.088")),
+        )
+        self.assertEqual(
+            resultado.debito_ibs,
+            arredondar(resultado.preco_venda_liquido * Decimal("0.177")),
+        )
 
 
 if __name__ == "__main__":

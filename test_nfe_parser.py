@@ -142,6 +142,41 @@ class NFeParserTests(unittest.TestCase):
         self.assertIs(inferir_iva_somado_no_total(nota_com_iva), True)
         self.assertIs(inferir_iva_somado_no_total(nota_sem_iva), False)
 
+    def test_usa_vnftot_como_total_de_referencia_quando_disponivel(self) -> None:
+        xml = XML_NFE.replace(
+            b"</ICMSTot></total>",
+            b"</ICMSTot><vNFTot>107.00</vNFTot></total>",
+        )
+        nota = carregar_nfe_xml(xml)
+
+        self.assertEqual(nota.valor_total_referencia, Decimal("107.00"))
+        self.assertIs(inferir_iva_somado_no_total(nota), False)
+
+    def test_v_icms_desonerado_e_considerado_na_inferencia(self) -> None:
+        xml = XML_NFE.replace(
+            b"<vNF>118.45</vNF>",
+            b"<vNF>102.00</vNF>",
+        ).replace(
+            b"<vICMS>18.00</vICMS>",
+            b"<vICMS>18.00</vICMS><vICMSDeson>5.00</vICMSDeson>"
+            b"<indDeduzDeson>1</indDeduzDeson>",
+        )
+        nota = carregar_nfe_xml(xml)
+        item = nota.itens[0]
+
+        self.assertEqual(item.legado.v_icms_deson, Decimal("5.00"))
+        self.assertEqual(item.legado.ind_deduz_deson, "1")
+        self.assertIs(inferir_iva_somado_no_total(nota), False)
+
+    def test_is_informativo_nao_e_tratado_como_desembolso(self) -> None:
+        xml = XML_NFE.replace(
+            b"<vNF>118.45</vNF>",
+            b"<vNF>102.00</vNF>",
+        )
+        nota = carregar_nfe_xml(xml)
+
+        self.assertIs(inferir_iva_somado_no_total(nota), False)
+
     def test_adaptador_usa_inferencia_do_total_por_padrao(self) -> None:
         xml_sem_iva_no_total = XML_NFE.replace(
             b"<vNF>118.45</vNF>",
@@ -199,6 +234,26 @@ class NFeParserTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "faixa_tributaria"):
             converter_item_para_precificacao(nota, nota.itens[0])
 
+    def test_rejeita_inferencia_com_reducoes_ibs_municipais_divergentes(self) -> None:
+        xml_reducoes_diferentes = XML_NFE.replace(
+            b"<gIBSUF><vIBSUF>1.77</vIBSUF></gIBSUF>",
+            b"<gIBSUF><gRed><pRedAliq>30.00</pRedAliq></gRed>"
+            b"<vIBSUF>1.77</vIBSUF></gIBSUF>",
+        ).replace(
+            b"<gIBSMun><vIBSMun>0.88</vIBSMun></gIBSMun>",
+            b"<gIBSMun><gRed><pRedAliq>60.00</pRedAliq></gRed>"
+            b"<vIBSMun>0.88</vIBSMun></gIBSMun>",
+        ).replace(
+            b"<gCBS><vCBS>8.80</vCBS></gCBS>",
+            b"<gCBS><gRed><pRedAliq>30.00</pRedAliq></gRed>"
+            b"<vCBS>8.80</vCBS></gCBS>",
+        )
+        item = carregar_nfe_xml(xml_reducoes_diferentes).itens[0]
+
+        self.assertEqual(item.reforma.p_red_aliq_ibs_uf, Decimal("30.00"))
+        self.assertEqual(item.reforma.p_red_aliq_ibs_mun, Decimal("60.00"))
+        self.assertIsNone(inferir_faixa_tributaria(item))
+
     def test_informa_quando_calculadora_publicada_esta_desatualizada(self) -> None:
         nota = carregar_nfe_xml(XML_NFE)
         with patch.object(EntradaPrecificacao, "__dataclass_fields__", {}):
@@ -208,6 +263,14 @@ class NFeParserTests(unittest.TestCase):
     def test_rejeita_xml_com_declaracao_de_entidade(self) -> None:
         xml = b'<!DOCTYPE x [<!ENTITY e "boom">]><NFe>&e;</NFe>'
         with self.assertRaisesRegex(ValueError, "DTD/ENTITY"):
+            carregar_nfe_xml(xml)
+
+    def test_rejeita_valores_negativos_no_xml(self) -> None:
+        xml = XML_NFE.replace(
+            b"<vProd>100.00</vProd>",
+            b"<vProd>-100.00</vProd>",
+        )
+        with self.assertRaisesRegex(ValueError, "Valor negativo"):
             carregar_nfe_xml(xml)
 
     def test_rejeita_quantidade_zero_no_adaptador(self) -> None:

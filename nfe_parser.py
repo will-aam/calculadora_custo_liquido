@@ -23,6 +23,8 @@ _DECLARACAO_PERIGOSA = re.compile(br"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 class TributosLegadosItem:
     cst_csosn: str = ""
     v_icms: Decimal = ZERO
+    v_icms_deson: Decimal = ZERO
+    ind_deduz_deson: str = ""
     v_icms_st: Decimal = ZERO
     v_fcp: Decimal = ZERO
     v_fcp_st: Decimal = ZERO
@@ -51,6 +53,8 @@ class TributosReformaItem:
     v_is: Decimal = ZERO
     p_red_aliq_ibs: Decimal = ZERO
     p_red_aliq_cbs: Decimal = ZERO
+    p_red_aliq_ibs_uf: Decimal | None = None
+    p_red_aliq_ibs_mun: Decimal | None = None
 
     @property
     def possui_ibscbs(self) -> bool:
@@ -122,6 +126,15 @@ class NotaFiscalCompra:
     emitente_crt: str
     valor_total_nf: Decimal
     itens: list[ItemNFe]
+    valor_total_nf_reforma: Decimal = ZERO
+
+    @property
+    def valor_total_referencia(self) -> Decimal:
+        return (
+            self.valor_total_nf_reforma
+            if self.valor_total_nf_reforma > ZERO
+            else self.valor_total_nf
+        )
 
     @property
     def emitente_simples_nacional(self) -> bool:
@@ -153,7 +166,11 @@ def _texto(elem: ET.Element | None, *caminho: str) -> str:
     return atual.text.strip()
 
 
-def _decimal(elem: ET.Element | None, *caminho: str) -> Decimal:
+def _decimal(
+    elem: ET.Element | None,
+    *caminho: str,
+    permitir_negativo: bool = False,
+) -> Decimal:
     texto = _texto(elem, *caminho)
     if not texto:
         return ZERO
@@ -164,6 +181,8 @@ def _decimal(elem: ET.Element | None, *caminho: str) -> Decimal:
         raise ValueError(f"Valor decimal inválido na tag {nome_campo}: {texto!r}.") from erro
     if not valor.is_finite():
         raise ValueError(f"Valor decimal não finito na tag {'/'.join(caminho)}.")
+    if not permitir_negativo and valor < ZERO:
+        raise ValueError(f"Valor negativo não permitido na tag {'/'.join(caminho)}.")
     if "e" in texto.lower() or len(valor.as_tuple().digits) > 28:
         raise ValueError(f"Precisão inválida na tag {'/'.join(caminho)}.")
     if valor and abs(valor.adjusted()) > 28:
@@ -187,6 +206,8 @@ def _extrair_legado(imposto: ET.Element | None) -> TributosLegadosItem:
     return TributosLegadosItem(
         cst_csosn=_texto(icms, "CST") or _texto(icms, "CSOSN"),
         v_icms=_decimal(icms, "vICMS"),
+        v_icms_deson=_decimal(icms, "vICMSDeson"),
+        ind_deduz_deson=_texto(icms, "indDeduzDeson"),
         v_icms_st=_decimal(icms, "vICMSST"),
         v_fcp=_decimal(icms, "vFCP"),
         v_fcp_st=_decimal(icms, "vFCPST"),
@@ -215,6 +236,12 @@ def _extrair_reforma(imposto: ET.Element | None) -> TributosReformaItem:
     if v_is == ZERO:
         v_is = _decimal(_filho(imposto, "IS"), "vIS")
 
+    tem_red_ibs_uf = bool(_texto(grupo_ibs_uf, "gRed", "pRedAliq"))
+    tem_red_ibs_mun = bool(_texto(grupo_ibs_mun, "gRed", "pRedAliq"))
+    p_red_ibs_uf = _decimal(grupo_ibs_uf, "gRed", "pRedAliq")
+    p_red_ibs_mun = _decimal(grupo_ibs_mun, "gRed", "pRedAliq")
+    p_red_ibs = p_red_ibs_uf if tem_red_ibs_uf else p_red_ibs_mun
+
     return TributosReformaItem(
         cst_ibscbs=_texto(ibscbs, "CST"),
         c_class_trib=_texto(ibscbs, "cClassTrib"),
@@ -226,8 +253,10 @@ def _extrair_reforma(imposto: ET.Element | None) -> TributosReformaItem:
         v_ibs_mono=_decimal(grupo_mono, "vTotIBSMonoItem"),
         v_cbs_mono=_decimal(grupo_mono, "vTotCBSMonoItem"),
         v_is=v_is,
-        p_red_aliq_ibs=_decimal(grupo_ibs_uf, "gRed", "pRedAliq"),
+        p_red_aliq_ibs=p_red_ibs,
         p_red_aliq_cbs=_decimal(grupo_cbs, "gRed", "pRedAliq"),
+        p_red_aliq_ibs_uf=p_red_ibs_uf if tem_red_ibs_uf else None,
+        p_red_aliq_ibs_mun=p_red_ibs_mun if tem_red_ibs_mun else None,
     )
 
 
@@ -278,7 +307,8 @@ def carregar_nfe_xml(fonte: Union[str, bytes, Path]) -> NotaFiscalCompra:
 
     identificacao = _filho(inf_nfe, "ide")
     emitente = _filho(inf_nfe, "emit")
-    total = _filho(_filho(inf_nfe, "total"), "ICMSTot")
+    grupo_total = _filho(inf_nfe, "total")
+    total = _filho(grupo_total, "ICMSTot")
     itens: list[ItemNFe] = []
     for det in _filhos(inf_nfe, "det"):
         produto = _filho(det, "prod")
@@ -327,6 +357,7 @@ def carregar_nfe_xml(fonte: Union[str, bytes, Path]) -> NotaFiscalCompra:
         emitente_crt=_texto(emitente, "CRT"),
         valor_total_nf=_decimal(total, "vNF"),
         itens=itens,
+        valor_total_nf_reforma=_decimal(grupo_total, "vNFTot"),
     )
 
 
@@ -343,8 +374,23 @@ def inferir_iva_somado_no_total(nota: NotaFiscalCompra) -> bool | None:
     if total_iva <= ZERO:
         return None
 
-    diferenca_sem_iva = abs(nota.valor_total_nf - total_itens_sem_iva)
-    diferenca_com_iva = abs(nota.valor_total_nf - total_itens_sem_iva - total_iva)
+    total_is = sum((item.reforma.v_is for item in nota.itens), start=ZERO)
+    total_icms_deson = sum(
+        (item.legado.v_icms_deson for item in nota.itens),
+        start=ZERO,
+    )
+    bases_sem_iva = {
+        total_itens_sem_iva,
+        total_itens_sem_iva - total_is,
+        total_itens_sem_iva - total_icms_deson,
+        total_itens_sem_iva - total_is - total_icms_deson,
+    }
+
+    total_nf = nota.valor_total_referencia
+    diferenca_sem_iva = min(abs(total_nf - base) for base in bases_sem_iva)
+    diferenca_com_iva = min(
+        abs(total_nf - base - total_iva) for base in bases_sem_iva
+    )
     tolerancia_total = Decimal("0.05")
     if (
         diferenca_com_iva <= tolerancia_total
@@ -363,6 +409,13 @@ def inferir_faixa_tributaria(item: ItemNFe) -> FaixaTributaria | None:
     """Mapeia reduções iguais de IBS/CBS para faixas que a calculadora suporta."""
     if item.reforma.cst_ibscbs in ("400", "410"):
         return FaixaTributaria.ALIQUOTA_ZERO
+
+    if (
+        item.reforma.p_red_aliq_ibs_uf is not None
+        and item.reforma.p_red_aliq_ibs_mun is not None
+        and item.reforma.p_red_aliq_ibs_uf != item.reforma.p_red_aliq_ibs_mun
+    ):
+        return None
 
     reducao_ibs = item.reforma.p_red_aliq_ibs
     reducao_cbs = item.reforma.p_red_aliq_cbs

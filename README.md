@@ -17,14 +17,14 @@ da NF-e e pode fornecer os valores destacados diretamente à calculadora.
   alíquota zero.
 - Custo líquido, adicionando despesas operacionais e Imposto Seletivo não
   creditáveis informados à parte.
-- Preço com markup sobre o custo ou com margem calculada sobre o preço líquido
-  de venda.
+- Preço com markup sobre o custo (inclusive acima de 100%) ou com margem
+  calculada sobre o preço líquido de venda (menor que 100%).
 - Débitos de CBS/IBS na venda, saldo entre débitos e créditos, preço final e
   lucro líquido.
 
 Os cálculos monetários usam `Decimal` e arredondamento de meio centavo para
-cima. Os valores padrão de referência são CBS 8,8% e IBS 17,7%; ambos podem ser
-alterados na interface web ou por `ParametrosIVA`.
+cima (`ROUND_HALF_UP`). Os valores padrão de referência são CBS 8,8% e IBS
+17,7%; ambos podem ser alterados na interface web ou por `ParametrosIVA`.
 
 ## Premissas do modelo
 
@@ -32,13 +32,16 @@ alterados na interface web ou por `ParametrosIVA`.
   nota informado contém IBS e CBS por fora; o cálculo reverte a base dividindo
   pelo fator `1 + alíquota`.
 - Quando a entrada contém valores informados de CBS e IBS, esses créditos
-  destacados são usados diretamente em vez de estimados pela alíquota.
+  destacados são usados diretamente em vez de estimados pela alíquota. O total
+  de créditos não pode exceder o valor da compra.
 - No Simples/DAS, o percentual de crédito informado é aplicado ao valor total
   da nota e dividido entre CBS e IBS na proporção das alíquotas padrão.
-- O Imposto Seletivo é informado separadamente do total da nota, entra no custo
-  sem crédito e não recebe débito de IBS/CBS neste modelo.
+- O Imposto Seletivo é informado separadamente do total da nota, entra na base
+  de custo sem gerar crédito e integra o preço líquido sobre o qual incidem
+  margem e débitos de IBS/CBS na venda.
 - O modo markup calcula `custo × (1 + percentual)`. O modo margem sobre venda
-  calcula `custo ÷ (1 - percentual)`.
+  calcula `custo ÷ (1 - percentual)`. O preço líquido de venda é arredondado
+  para centavos antes da apuração dos débitos de CBS e IBS na saída.
 - O saldo de débitos menos créditos pode ser negativo, indicando crédito
   superior aos débitos; a calculadora não determina compensação ou restituição.
 
@@ -52,15 +55,15 @@ nem substitui a conferência fiscal.
 Compra de R$ 126,50 de fornecedor no regime regular, com alíquota total de
 referência de 26,5%, markup de 30% e sem despesas:
 
-| Resultado | Valor |
-| --- | ---: |
+| Resultado                       |     Valor |
+| ------------------------------- | --------: |
 | Base/custo líquido após crédito | R$ 100,00 |
-| Crédito CBS + IBS | R$ 26,50 |
-| Preço líquido de venda | R$ 130,00 |
-| Débito CBS + IBS | R$ 34,45 |
-| Saldo (débitos - créditos) | R$ 7,95 |
-| Preço final para o cliente | R$ 164,45 |
-| Lucro líquido | R$ 30,00 |
+| Crédito CBS + IBS               |  R$ 26,50 |
+| Preço líquido de venda          | R$ 130,00 |
+| Débito CBS + IBS                |  R$ 34,45 |
+| Saldo (débitos - créditos)      |   R$ 7,95 |
+| Preço final para o cliente      | R$ 164,45 |
+| Lucro líquido                   |  R$ 30,00 |
 
 Com crédito de 3% informado por um fornecedor do Simples/DAS, uma nota de
 R$ 126,50 gera R$ 3,80 de crédito após arredondamento; o custo líquido passa a
@@ -70,26 +73,34 @@ R$ 122,70.
 
 Na interface web, use **Importar XML de NF-e** e escolha um item da nota. O
 parser extrai identificação do fornecedor, quantidade, valores do produto,
-frete, desconto, ICMS, ICMS-ST, IPI, PIS, COFINS, IBS, CBS e Imposto Seletivo.
+frete, desconto, ICMS, ICMS desonerado (`vICMSDeson`), ICMS-ST, IPI, PIS,
+COFINS, IBS, CBS, Imposto Seletivo e o total da nota (`vNFTot` da Reforma,
+quando presente, ou `vNF` de `ICMSTot`).
+
 Os campos de IBS/CBS destacados podem ser enviados à calculadora como créditos
-informados; confirme a elegibilidade fiscal antes de deduzi-los. `pCredSN` é
-extraído como crédito legado de ICMS e não é confundido com crédito de IBS/CBS.
-ICMS, PIS e COFINS são extraídos para conferência, mas não são abatidos pela
-engine atual de IBS/CBS. ICMS-ST, FCP-ST e IPI são incorporados ao custo sem
-crédito pelo adaptador.
+informados; com XML importado, o seletor de regime do fornecedor fica
+desabilitado porque os créditos seguem as opções de IBS/CBS da importação.
+Confirme a elegibilidade fiscal antes de deduzi-los. `pCredSN` é extraído como
+crédito legado de ICMS e não é confundido com crédito de IBS/CBS. ICMS, PIS e
+COFINS são extraídos para conferência, mas não são abatidos pela engine atual
+de IBS/CBS. ICMS-ST, FCP-ST e IPI são incorporados ao custo sem crédito pelo
+adaptador.
 
-O custo unitário divide os valores do item por `qCom`. Se a NF-e estiver em
-caixas/pacotes e a venda for por unidade, informe o número de unidades de venda
-por unidade da NF-e. A opção de IBS/CBS no desembolso deve ser desmarcada apenas
-quando os valores no XML forem informativos e não compuserem o custo real; nesse
-caso, também não são abatidos como créditos. Se o imposto compõe o desembolso,
-mas não for creditável, mantenha essa opção ligada e desmarque **Deduzir
-IBS/CBS destacados como créditos da entrada**.
+O custo unitário divide os valores do item por `qCom` (exibido com 4 casas
+decimais na tela para evitar perda de precisão em embalagens fracionadas). Se a
+NF-e estiver em caixas/pacotes e a venda for por unidade, informe o número de
+unidades de venda por unidade da NF-e. A opção de IBS/CBS no desembolso deve
+ser desmarcada apenas quando os valores no XML forem informativos e não
+compuserem o custo real; nesse caso, também não são abatidos como créditos. Se
+o imposto compõe o desembolso, mas não for creditável, mantenha essa opção
+ligada e desmarque **Deduzir IBS/CBS destacados como créditos da entrada**.
 
-A importação compara `vNF` com a soma dos valores dos itens para sugerir se
-IBS/CBS já compõem o desembolso. Também sugere as faixas suportadas quando as
-reduções de IBS e CBS são iguais a 0%, 30%, 60% ou 100%. Essas sugestões são
-editáveis e devem ser confirmadas para a operação de venda.
+A importação compara o total da nota (`vNFTot` ou `vNF`) com a soma dos valores
+dos itens (considerando cenários com `vIS` informativo e `vICMSDeson`) para
+sugerir se IBS/CBS já compõem o desembolso. Também sugere as faixas suportadas
+quando as reduções de IBS (UF e Município) e CBS são iguais a 0%, 30%, 60% ou
+100%. Essas sugestões são editáveis e devem ser confirmadas para a operação de
+venda.
 
 O módulo pode ser usado sem Streamlit:
 
@@ -109,9 +120,10 @@ resultado = calcular_precificacao_iva(entrada)
 print(resultado.custo_liquido, resultado.preco_final_cliente)
 ```
 
-O leitor aceita caminho, texto XML ou bytes, limita arquivos a 10 MiB e rejeita
-declarações DTD/ENTITY. O upload não deve ser tratado como prova de autorização
-fiscal; confira o documento e os valores antes de usar a precificação.
+O leitor aceita caminho, texto XML ou bytes, limita arquivos a 10 MiB, rejeita
+valores negativos em tags que não os admitem e bloqueia declarações DTD/ENTITY.
+O upload não deve ser tratado como prova de autorização fiscal; confira o
+documento e os valores antes de usar a precificação.
 
 ## Como executar
 

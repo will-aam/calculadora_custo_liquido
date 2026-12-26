@@ -51,10 +51,20 @@ def main() -> None:
             st.error(f"Não foi possível importar a NF-e: {erro}")
         else:
             iva_inferido = inferir_iva_somado_no_total(nota_xml)
-            iva_somado_no_total = iva_inferido if iva_inferido is not None else False
+            iva_default = iva_inferido if iva_inferido is not None else False
+            total_exibido = (
+                nota_xml.valor_total_referencia
+                if nota_xml.valor_total_nf_reforma > Decimal("0")
+                else nota_xml.valor_total_nf
+            )
+            origem_total = (
+                " (vNFTot)"
+                if nota_xml.valor_total_nf_reforma > Decimal("0")
+                else ""
+            )
             st.caption(
                 f"NF-e {nota_xml.numero} | {nota_xml.emitente_nome} | "
-                f"Total R$ {formatar_brl(nota_xml.valor_total_nf)}"
+                f"Total R$ {formatar_brl(total_exibido)}{origem_total}"
             )
             if iva_inferido is None:
                 st.info(
@@ -73,6 +83,9 @@ def main() -> None:
             }
             item_label = st.selectbox("Item da NF-e", list(opcoes_itens))
             item_xml = opcoes_itens[item_label]
+            item_key = (
+                f"{uploaded_xml.name}_{nota_xml.chave_acesso}_{item_xml.numero_item}"
+            )
             quantidade_xml = (
                 f"{item_xml.quantidade:,.4f}"
                 .replace(",", "_")
@@ -105,33 +118,29 @@ def main() -> None:
                         step=1.0,
                         help="Ex.: uma caixa com 12 unidades: informe 12.",
                         key=(
-                            f"fator_conversao_{uploaded_xml.name}_"
-                            f"{nota_xml.chave_acesso}_{item_xml.numero_item}"
+                            f"fator_conversao_{item_key}"
                         ),
                     )
                 )
             )
+            iva_key = f"iva_no_total_{item_key}"
+            if iva_key not in st.session_state:
+                st.session_state[iva_key] = iva_default
             iva_somado_no_total = col_iva.checkbox(
                 "IBS/CBS já fazem parte do valor desembolsado",
-                value=iva_somado_no_total,
                 help=(
                     "Desmarque para XML de teste com IBS/CBS apenas informativos; "
                     "nesse caso os valores não entram no custo nem como crédito."
                 ),
-                key=(
-                    f"iva_no_total_{uploaded_xml.name}_"
-                    f"{nota_xml.chave_acesso}_{item_xml.numero_item}"
-                ),
+                key=iva_key,
             )
-            creditos_xml_key = (
-                f"creditos_xml_{uploaded_xml.name}_"
-                f"{nota_xml.chave_acesso}_{item_xml.numero_item}"
-            )
+            creditos_xml_key = f"creditos_xml_{item_key}"
+            if creditos_xml_key not in st.session_state:
+                st.session_state[creditos_xml_key] = iva_somado_no_total
             if not iva_somado_no_total:
                 st.session_state[creditos_xml_key] = False
             usar_creditos_xml = st.checkbox(
                 "Deduzir IBS/CBS destacados como créditos da entrada",
-                value=iva_somado_no_total,
                 disabled=not iva_somado_no_total,
                 help=(
                     "Confirme a elegibilidade fiscal dos créditos destacados "
@@ -160,6 +169,9 @@ def main() -> None:
                         {
                             "ICMS/CST-CSOSN": item_xml.legado.cst_csosn,
                             "ICMS": formatar_brl(item_xml.legado.v_icms),
+                            "ICMS Desonerado": formatar_brl(
+                                item_xml.legado.v_icms_deson
+                            ),
                             "ICMS-ST": formatar_brl(item_xml.legado.v_icms_st),
                             "IPI": formatar_brl(item_xml.legado.v_ipi),
                             "PIS": formatar_brl(item_xml.legado.v_pis),
@@ -185,6 +197,53 @@ def main() -> None:
                         "e Imposto Seletivo entram no custo sem crédito."
                     )
 
+    widget_suffix = (
+        f"{uploaded_xml.name}_{nota_xml.chave_acesso}_{item_xml.numero_item}"
+        if uploaded_xml is not None
+        and nota_xml is not None
+        and item_xml is not None
+        else "manual"
+    )
+    valor_widget_suffix = (
+        f"{widget_suffix}_{fator_conversao}_{int(iva_somado_no_total)}"
+        if entrada_xml is not None
+        else "manual"
+    )
+
+    st.subheader("Fornecedor e tributação")
+    regime_opcoes = {
+        "Regime regular (crédito integral)": RegimeFornecedor.REGIME_REGULAR,
+        "Simples híbrido (crédito integral)": RegimeFornecedor.SIMPLES_HIBRIDO,
+        "Simples no DAS (crédito informado)": RegimeFornecedor.SIMPLES_DAS,
+        "Sem crédito": RegimeFornecedor.SEM_CREDITO,
+    }
+    regime_labels = list(regime_opcoes)
+    regime_default = (
+        entrada_xml.regime_fornecedor
+        if entrada_xml is not None
+        else RegimeFornecedor.REGIME_REGULAR
+    )
+    regime_label = st.selectbox(
+        "Regime do fornecedor",
+        regime_labels,
+        index=next(
+            (
+                index
+                for index, label in enumerate(regime_labels)
+                if regime_opcoes[label] == regime_default
+            ),
+            0,
+        ),
+        disabled=entrada_xml is not None,
+        help=(
+            "Com XML importado, os créditos da entrada vêm dos valores destacados "
+            "e da opção de crédito acima."
+            if entrada_xml is not None
+            else "Define como o crédito de IBS/CBS na entrada é estimado."
+        ),
+        key=f"regime_{widget_suffix}",
+    )
+
     with st.form("form_precificacao_iva"):
         st.subheader("Alíquotas e compra")
         col_cbs, col_ibs = st.columns(2)
@@ -195,13 +254,8 @@ def main() -> None:
             "Alíquota IBS (%)", min_value=0.0, max_value=100.0, value=17.7, step=0.1
         )
 
-        widget_suffix = (
-            f"{uploaded_xml.name}_{nota_xml.chave_acesso}_{item_xml.numero_item}"
-            if uploaded_xml is not None
-            and nota_xml is not None
-            and item_xml is not None
-            else "manual"
-        )
+        formato_moeda = "%.4f" if entrada_xml is not None else "%.2f"
+        passo_valor = 0.0001 if entrada_xml is not None else 0.01
         valor_nota = st.number_input(
             (
                 "Valor unitário da compra antes dos créditos (IS informado abaixo) (R$)"
@@ -214,35 +268,11 @@ def main() -> None:
                 if entrada_xml is not None
                 else 126.50
             ),
-            step=0.01,
-            format="%.2f",
-            key=f"valor_nota_{widget_suffix}",
+            step=passo_valor,
+            format=formato_moeda,
+            key=f"valor_nota_{valor_widget_suffix}",
         )
-        regime_opcoes = {
-            "Regime regular (crédito integral)": RegimeFornecedor.REGIME_REGULAR,
-            "Simples híbrido (crédito integral)": RegimeFornecedor.SIMPLES_HIBRIDO,
-            "Simples no DAS (crédito informado)": RegimeFornecedor.SIMPLES_DAS,
-            "Sem crédito": RegimeFornecedor.SEM_CREDITO,
-        }
-        regime_labels = list(regime_opcoes)
-        regime_default = (
-            entrada_xml.regime_fornecedor
-            if entrada_xml is not None
-            else RegimeFornecedor.REGIME_REGULAR
-        )
-        regime_label = st.selectbox(
-            "Regime do fornecedor",
-            regime_labels,
-            index=next(
-                (
-                    index
-                    for index, label in enumerate(regime_labels)
-                    if regime_opcoes[label] == regime_default
-                ),
-                0,
-            ),
-            key=f"regime_{widget_suffix}",
-        )
+
         aliquota_simples_pct = 0.0
         if (
             entrada_xml is None
@@ -277,7 +307,14 @@ def main() -> None:
         st.subheader("Formação do preço")
         col_margem, col_modo = st.columns(2)
         margem_pct = col_margem.number_input(
-            "Margem desejada (%)", min_value=0.0, max_value=99.9, value=30.0, step=0.1
+            "Margem / Markup desejado (%)",
+            min_value=0.0,
+            value=30.0,
+            step=0.1,
+            help=(
+                "Markup sobre custo aceita valores acima de 100%. "
+                "Margem sobre venda deve permanecer abaixo de 100%."
+            ),
         )
         modo_opcoes = {
             "Markup sobre custo": ModoMargem.MARKUP,
@@ -299,15 +336,15 @@ def main() -> None:
                 if entrada_xml is not None
                 else 0.0
             ),
-            step=0.01,
-            format="%.2f",
+            step=passo_valor,
+            format=formato_moeda,
             help=(
                 "O XML já separa o IS deste valor e o preenche aqui. "
                 "Ele entra no custo uma única vez e não gera crédito."
                 if entrada_xml is not None
                 else "Informe à parte; esse valor entra no custo e não gera crédito."
             ),
-            key=f"imposto_seletivo_{widget_suffix}",
+            key=f"imposto_seletivo_{valor_widget_suffix}",
         )
         submitted = st.form_submit_button(
             "Calcular",

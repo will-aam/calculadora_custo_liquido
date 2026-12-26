@@ -163,10 +163,14 @@ def calcular_precificacao_iva(
         credito_cbs = ZERO
         credito_ibs = ZERO
 
+    valor_nota_arredondado = arredondar(entrada.valor_total_nota)
     credito_cbs = arredondar(credito_cbs)
     credito_ibs = arredondar(credito_ibs)
     total_creditos = credito_cbs + credito_ibs
-    custo_liquido = arredondar(entrada.valor_total_nota - total_creditos)
+    if total_creditos > valor_nota_arredondado:
+        raise ValueError("O total de créditos não pode exceder o valor da compra.")
+
+    custo_liquido = valor_nota_arredondado - total_creditos
     base_custo = arredondar(
         custo_liquido
         + entrada.despesas_operacionais
@@ -174,23 +178,23 @@ def calcular_precificacao_iva(
     )
 
     if entrada.modo_margem == ModoMargem.MARGEM_SOBRE_VENDA:
-        preco_venda_liquido = base_custo / (UM - entrada.margem_lucro)
+        preco_venda_liquido = arredondar(
+            base_custo / (UM - entrada.margem_lucro)
+        )
     else:
-        preco_venda_liquido = base_custo * (UM + entrada.margem_lucro)
+        preco_venda_liquido = arredondar(
+            base_custo * (UM + entrada.margem_lucro)
+        )
 
-    debito_cbs = preco_venda_liquido * aliq_cbs_efetiva
-    debito_ibs = preco_venda_liquido * aliq_ibs_efetiva
-
-    debito_cbs = arredondar(debito_cbs)
-    debito_ibs = arredondar(debito_ibs)
+    debito_cbs = arredondar(preco_venda_liquido * aliq_cbs_efetiva)
+    debito_ibs = arredondar(preco_venda_liquido * aliq_ibs_efetiva)
     total_debitos = debito_cbs + debito_ibs
-    preco_venda_liquido = arredondar(preco_venda_liquido)
     preco_final_cliente = preco_venda_liquido + total_debitos
     imposto_a_recolher = total_debitos - total_creditos
     lucro_liquido = preco_venda_liquido - base_custo
 
     return ResultadoPrecificacao(
-        valor_total_nota=arredondar(entrada.valor_total_nota),
+        valor_total_nota=valor_nota_arredondado,
         credito_cbs=credito_cbs,
         credito_ibs=credito_ibs,
         total_creditos=total_creditos,
