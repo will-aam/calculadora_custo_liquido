@@ -72,8 +72,9 @@ R$ 122,70.
 ## Interface web
 
 A tela principal separa a entrada do produto, o percentual desejado de lucro e
-os gastos extras. É possível informar o custo manualmente ou enviar um XML e
-selecionar o item. A calculadora atualiza o preço sugerido automaticamente.
+os gastos extras. É possível informar o custo manualmente e escolher a
+tributação de venda lado a lado, ou enviar um XML e selecionar o item. A
+calculadora atualiza o preço sugerido automaticamente.
 
 O percentual pode representar markup sobre o custo ou margem real sobre o
 preço líquido de venda. Por exemplo, com custo de R$ 4,55 e alíquota zero, 40%
@@ -87,9 +88,9 @@ detalhamento fiscal e a conferência dos valores do XML ficam em seções
 separadas. O preço sugerido aparece como indicador; **Editar preço** abre um
 campo de texto no mesmo local, sem controles de mais/menos. Ao aplicar o novo
 valor, a tela mostra o preço sugerido, o acréscimo ou redução manual e o preço
-final, além de recalcular lucro e imposto. Nesse modo, os débitos de CBS/IBS
-são rateados para fechar o preço digitado e servem apenas como estimativa de
-precificação.
+final, além de recalcular lucro e imposto. **Usar sugerido** remove o ajuste
+manual. Nesse modo, os débitos de CBS/IBS são rateados para fechar o preço
+digitado e servem apenas como estimativa de precificação.
 
 ## Importar XML de NF-e
 

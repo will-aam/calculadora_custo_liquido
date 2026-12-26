@@ -172,9 +172,10 @@ def main() -> None:
                 return
             faixa_selecionada = FAIXA_OPCOES[faixa_label]
     else:
+        col_custo, col_faixa_manual = st.columns(2)
         valor_manual = Decimal(
             str(
-                st.number_input(
+                col_custo.number_input(
                     "Quanto você pagou por unidade na compra? (R$)",
                     min_value=0.0,
                     value=4.55,
@@ -188,6 +189,16 @@ def main() -> None:
                 )
             )
         )
+        faixa_manual_label = col_faixa_manual.selectbox(
+            "Tributação do produto na venda",
+            list(FAIXA_OPCOES),
+            help=(
+                "O padrão é produto comum. Para arroz ou leite da Cesta Básica, "
+                "confirme e selecione a faixa correspondente."
+            ),
+            key="faixa_manual",
+        )
+        faixa_selecionada = FAIXA_OPCOES[faixa_manual_label]
 
     st.subheader("2. Quanto você quer ganhar?")
     col_percentual, col_modo = st.columns([1, 2])
@@ -345,13 +356,6 @@ def main() -> None:
             regime_default = entrada_xml.regime_fornecedor
         else:
             valor_widget_suffix = "manual"
-            faixa_labels = list(FAIXA_OPCOES)
-            faixa_label = st.selectbox(
-                "Tributação do produto na venda",
-                faixa_labels,
-                key="faixa_manual",
-            )
-            faixa_selecionada = FAIXA_OPCOES[faixa_label]
             regime_default = RegimeFornecedor.REGIME_REGULAR
 
         regime_labels = list(REGIME_OPCOES)
@@ -497,7 +501,7 @@ def main() -> None:
             key=chave_valor_edicao,
             help="Digite o novo preço e aplique para recalcular lucro e imposto.",
         )
-        col_salvar, col_cancelar = col_preco.columns(2)
+        col_salvar, col_sugerido = col_preco.columns(2)
         if col_salvar.button("Aplicar", key=f"aplicar_{preco_widget_key}"):
             try:
                 preco_digitado = parse_preco_brl(
@@ -509,7 +513,11 @@ def main() -> None:
                 st.session_state[chave_preco_manual] = str(preco_digitado)
                 st.session_state[chave_edicao] = False
                 st.rerun()
-        if col_cancelar.button("Cancelar", key=f"cancelar_{preco_widget_key}"):
+        if col_sugerido.button(
+            "Usar sugerido",
+            key=f"usar_sugerido_{preco_widget_key}",
+        ):
+            st.session_state[chave_preco_manual] = None
             st.session_state[chave_edicao] = False
             st.rerun()
     else:
@@ -521,6 +529,16 @@ def main() -> None:
             st.session_state[chave_edicao] = True
             st.session_state[chave_valor_edicao] = formatar_brl(preco_digitado)
             st.rerun()
+        if (
+            preco_salvo is not None
+            and preco_digitado != resultado_sugerido.preco_final_cliente
+        ):
+            if col_preco.button(
+                "Usar sugerido",
+                key=f"usar_sugerido_{preco_widget_key}",
+            ):
+                st.session_state[chave_preco_manual] = None
+                st.rerun()
 
     preco_alterado_manualmente = (
         preco_digitado != resultado_sugerido.preco_final_cliente
